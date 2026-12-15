@@ -47,16 +47,16 @@ async function hmac(secret, text) {
   return base64Url(new Uint8Array(sig));
 }
 
-export async function createSessionCookie(authRecord, now = Date.now()) {
+export async function createSessionCookie(authRecord, now = Date.now(), secure = true) {
   const exp = now + SESSION_TTL_MS;
   const payload = `${exp}.${randomString(12)}`;
   const sig = await hmac(authRecord.sessionSecret, payload);
   const value = `${base64Url(new TextEncoder().encode(payload))}.${sig}`;
-  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
 }
 
-export function clearSessionCookie() {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+export function clearSessionCookie(secure = true) {
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=Lax; Max-Age=0`;
 }
 
 export async function isAuthed(request, authRecord, now = Date.now()) {

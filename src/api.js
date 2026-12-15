@@ -150,7 +150,7 @@ export async function handleApi(ctx, request, url) {
     assertPasswordShape(body.password);
     const record = newAuthRecord(await hashPassword(body.password, ctx.pbkdf2Iterations));
     await putAuth(ctx, record);
-    return ok({ initialized: true }, 200, { 'set-cookie': await createSessionCookie(record, ctx.now()) });
+    return ok({ initialized: true }, 200, { 'set-cookie': await createSessionCookie(record, ctx.now(), ctx.cookieSecure) });
   }
 
   if (path === '/api/login' && method === 'POST') {
@@ -168,11 +168,11 @@ export async function handleApi(ctx, request, url) {
       throw new AppError('UNAUTHORIZED', '管理员密码不正确', 401);
     }
     await putLoginGuard(ctx, { fails: 0, lockedUntil: 0 });
-    return ok({ authed: true }, 200, { 'set-cookie': await createSessionCookie(auth, ctx.now()) });
+    return ok({ authed: true }, 200, { 'set-cookie': await createSessionCookie(auth, ctx.now(), ctx.cookieSecure) });
   }
 
   if (path === '/api/logout' && method === 'POST') {
-    return ok({ authed: false }, 200, { 'set-cookie': clearSessionCookie() });
+    return ok({ authed: false }, 200, { 'set-cookie': clearSessionCookie(ctx.cookieSecure) });
   }
 
   // ---- 以下都需要登录 ----
@@ -191,7 +191,7 @@ export async function handleApi(ctx, request, url) {
     auth.password = await hashPassword(body.next, ctx.pbkdf2Iterations);
     auth.sessionSecret = randomString(48); // 旧会话全部失效
     await putAuth(ctx, auth);
-    return ok({ changed: true }, 200, { 'set-cookie': await createSessionCookie(auth, ctx.now()) });
+    return ok({ changed: true }, 200, { 'set-cookie': await createSessionCookie(auth, ctx.now(), ctx.cookieSecure) });
   }
 
   if (path === '/api/accounts' && method === 'GET') {

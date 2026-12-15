@@ -34,6 +34,7 @@ export function createContext(env, fetchImpl = fetch) {
     now: () => Date.now(),
     dataKey: typeof env.DATA_KEY === 'string' && env.DATA_KEY ? env.DATA_KEY : null,
     setupToken: typeof env.SETUP_TOKEN === 'string' && env.SETUP_TOKEN ? env.SETUP_TOKEN : null,
+    cookieSecure: env.COOKIE_SECURE !== 'false',
     pbkdf2Iterations: Number(env.PBKDF2_ITERATIONS) > 0 ? Number(env.PBKDF2_ITERATIONS) : 30000,
   };
 }

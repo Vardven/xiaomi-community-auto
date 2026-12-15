@@ -1,0 +1,16 @@
+services:
+  xiaomi-community-auto:
+    build: .
+    container_name: xiaomi-community-auto
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      # 凭据加密密钥：填任意随机字符串，设置后不要更改（改了旧凭据解不开）
+      DATA_KEY: "change-me-to-a-random-string"
+      # 首次初始化面板的部署令牌，防止他人抢先设置管理员密码
+      SETUP_TOKEN: "change-me-too"
+      # 局域网 http 访问保持 false；套了 https 反向代理后改 true
+      COOKIE_SECURE: "false"
+    volumes:
+      - ./data:/data
