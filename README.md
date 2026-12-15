@@ -109,3 +109,7 @@ Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与�
 ## 开源协议
 
 本项目采用 [CC BY-NC-SA 4.0](LICENSE) 协议开源：**不允许商用**；二次开发或分发须显著署名原作者 **Vardven** 并链回原仓库，衍生作品须采用相同协议。
+
+## ⭐ Star 趋势
+
+[![Star History Chart](https://star-history.dera.page/svg?repos=Vardven/xiaomi-community-auto)](https://star-history.dera.page/#Vardven/xiaomi-community-auto)
