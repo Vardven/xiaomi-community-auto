@@ -116,3 +116,7 @@ Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与�
 ## ⭐ Star 趋势
 
 [![Star History Chart](https://api.star-history.com/svg?repos=Vardven/xiaomi-community-auto&type=Date)](https://star-history.com/#Vardven/xiaomi-community-auto&Date)
+
+## 社区
+
+本项目在 [LINUX DO](https://linux.do) 社区推广，认同并感谢 LINUX DO 社区。
