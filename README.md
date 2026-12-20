@@ -70,7 +70,7 @@ npm run deploy
 3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
 4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
 5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。2Captcha 新版接口默认走 `https://api.2captcha.com`，旧的 `https://2captcha.com` 配置会自动归一。
-6. **可选：自建求解（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务提供两个接口：①`POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`，用于极验打码；②`POST /xiaomi/checkin-token`，请求体 `{k, locale, timeoutMs}`，由服务经中国大陆出口走完小米验证页并直接返回 `{success, token}`。`selfhosted` 模式下每日签到会直接调 ② 换签到 token——因为 Cloudflare Worker 等境外出口请求小米时，小米会按出口 IP 下发 `t=4` reCAPTCHA Enterprise（极验点选解不出来）；自建服务从中国大陆出口拿到的是 `t=7` 极验点选（验证页用无头浏览器走完极验再提交小米 verify，同一出口 IP）。默认 `CAPTCHA_PROVIDER=2captcha`；2captcha 模式下 `CHECKIN_VERIFY_COOKIE=1` 可强制向 verify 接口发送账号 Cookie（默认不发送，更不容易触发 reCAPTCHA）。
+6. **可选：自建求解（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建服务地址（如 `http://服务器IP:8880`；**部署在 Cloudflare Workers 时必须用域名，不能是裸 IP**，Workers 的 `fetch()` 请求纯 IP 会返回 403 `error code: 1003`，可用解析到该 IP 的域名，例如 `http://<YOUR_SERVER_IP>.sslip.io:8880` 或自己的域名 + A 记录），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务提供两个接口：①`POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`，用于极验打码；②`POST /xiaomi/checkin-token`，请求体 `{k, locale, timeoutMs}`，由服务经中国大陆出口走完小米验证页并直接返回 `{success, token}`。`selfhosted` 模式下每日签到会直接调 ② 换签到 token——因为 Cloudflare Worker 等境外出口请求小米时，小米会按出口 IP 下发 `t=4` reCAPTCHA Enterprise（极验点选解不出来）；自建服务从中国大陆出口拿到的是 `t=7` 极验点选（验证页用无头浏览器走完极验再提交小米 verify，同一出口 IP）。默认 `CAPTCHA_PROVIDER=2captcha`；2captcha 模式下 `CHECKIN_VERIFY_COOKIE=1` 可强制向 verify 接口发送账号 Cookie（默认不发送，更不容易触发 reCAPTCHA）。
 
 ## ⚠️ 必须知道的限制
 
@@ -94,7 +94,10 @@ npm run deploy
 **打码平台返回 HTTP 403 error code: 1003**
 通常是 Worker 访问旧的 `https://2captcha.com` 被 Cloudflare 边缘拦截。新版默认使用 `https://api.2captcha.com`，并会把 `CAPTCHA_API_BASE=https://2captcha.com` 自动归一；若仍失败，检查 `CAPTCHA_API_BASE` 是否被设成了其他自定义地址。
 
-**selfhosted 报“获取签到校验 token 失败：自建签到求解服务失败：…”**
+**每日签到报“打码平台返回非 JSON（HTTP 403）：error code: 1003”**
+`CAPTCHA_API_BASE` 填成了纯 IP（如 `http://1.2.3.4:8880`）。Cloudflare Workers 的 `fetch()` 不支持直接请求 IP 地址，会被 Cloudflare 边缘以 1003 拒绝。改成解析到该 IP 的域名即可（例如 `http://1.2.3.4.sslip.io:8880` 或在 Cloudflare DNS 里给服务器加一条 A 记录后用 `http://solver.你的域名:8880`）。服务端无需改动。
+
+**每日签到报“获取签到校验 token 失败：自建签到求解服务失败：…”**
 `selfhosted` 下每日签到会调自建服务的 `/xiaomi/checkin-token`，由服务端经中国大陆代理走完小米验证页。报错信息里的 `tried` 会列出每个代理的失败原因（如 `未等到小米 verify 响应`、`data 无 url`、`连接超时`）：先确认自建服务 `/health` 正常、`CAPTCHA_API_BASE` 指向它、`CAPTCHA_API_KEY` 与服务端 `SOLVER_TOKEN` 一致；若代理全部失效，服务会自动触发代理刷新（免费中国代理可用率较低，可稍后重试）。临时也可把 `CAPTCHA_PROVIDER` 切回 `2captcha` 并配置 2Captcha Key，或暂时关闭每日签到。
 
 **到点了没执行**
