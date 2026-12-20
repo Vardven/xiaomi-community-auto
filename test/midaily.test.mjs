@@ -332,6 +332,62 @@ test('极验打码：2Captcha 提交、轮询并解析 validate/seccode', async 
   assert.equal(calls.length, 2);
 });
 
+test('极验打码：selfhosted 自建服务（点选返回刷新后的 challenge）', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u === 'http://solver.example:8880/solve') {
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['x-auth-token'], 'solver-token');
+      const body = JSON.parse(String(init.body || '{}'));
+      assert.equal(body.gt, 'gt-9');
+      assert.equal(body.challenge, 'ch-9');
+      assert.equal(body.pageUrl, 'https://verify.sec.xiaomi.com/page?c=gt-9&l=ch-9');
+      return jsonResponse({
+        success: true,
+        type: 'click',
+        challenge: 'ch-9',
+        validate: 'val-9',
+        seccode: 'val-9|jordan',
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  const solution = await solveGeetest(ctx, {
+    gt: 'gt-9',
+    challenge: 'ch-9',
+    pageUrl: 'https://verify.sec.xiaomi.com/page?c=gt-9&l=ch-9',
+    userAgent: 'UA-TEST',
+  });
+  assert.deepEqual(solution, { challenge: 'ch-9', validate: 'val-9', seccode: 'val-9|jordan' });
+  assert.equal(calls.length, 1);
+});
+
+test('极验打码：selfhosted 服务报错时明确失败', async () => {
+  const fetchImpl = async () => jsonResponse({ success: false, error: 'click solve failed' });
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  await assert.rejects(
+    () => solveGeetest(ctx, { gt: 'gt-9', challenge: 'ch-9', pageUrl: 'https://verify.sec.xiaomi.com/page', userAgent: 'UA-TEST' }),
+    /自建打码服务失败：click solve failed/,
+  );
+});
+
 test('签到 token：触发极验 -> 2Captcha -> verify 换 token', async () => {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {

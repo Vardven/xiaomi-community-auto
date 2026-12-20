@@ -68,6 +68,7 @@ npm run deploy
 3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
 4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
 5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。
+6. **可选：自建打码（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建极验求解服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务实现 `POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`。小米签到触发的是极验「按顺序点选图标」题型（GeeTest v3 click），服务端需支持该题型（如 `bili_ticket_gt_python` 的 `ClickPy`）。默认 `CAPTCHA_PROVIDER=2captcha`。
 
 ## ⚠️ 必须知道的限制
 

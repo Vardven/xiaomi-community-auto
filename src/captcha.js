@@ -1,9 +1,16 @@
-// 极验 GeeTest 打码：2Captcha HTTP API（method=geetest）。
-// 参考实现：lwh041009/miui-auto-task-2captcha 的 utils/captcha.py。
-// 流程：in.php 提交 gt/challenge/pageurl/userAgent -> 轮询 res.php ->
-// 解析 geetest_validate/geetest_seccode -> 在验证前等待 2-3 秒，模拟人工操作间隔。
+// 极验 GeeTest 打码：支持两种 provider
+// - 2captcha：2Captcha HTTP API（method=geetest）
+//   参考实现：lwh041009/miui-auto-task-2captcha 的 utils/captcha.py。
+//   流程：in.php 提交 gt/challenge/pageurl/userAgent -> 轮询 res.php ->
+//   解析 geetest_validate/geetest_seccode。
+// - selfhosted：自建极验求解服务（POST {CAPTCHA_API_BASE}/solve，header X-Auth-Token）
+//   请求体 {gt, challenge, pageUrl, userAgent}，返回 {success, challenge, validate, seccode}。
+// 拿到结果后在验证前等待 2-3 秒，模拟人工操作间隔。
 
 import { AppError, sleep } from './util.js';
+
+// 自建打码服务的 provider 别名
+const SELF_HOSTED_PROVIDERS = new Set(['selfhosted', 'self-hosted', 'solver', 'local', 'custom']);
 
 const DEFAULTS = {
   apiBase: 'https://2captcha.com',
@@ -103,8 +110,11 @@ function extractSolution(payload, originalChallenge) {
   if (!validate) {
     throw new Error(`打码平台结果缺少 geetest_validate：${JSON.stringify(solution).slice(0, 200)}`);
   }
-  const seccode = String(solution.geetest_seccode || `${validate}|jordan`).trim();
-  return { challenge: originalChallenge, validate, seccode };
+  const seccode = String(solution.geetest_seccode || '').trim() || `${validate}|jordan`;
+  // 打码平台可能返回“刷新后的 challenge”（滑块类求解会刷新），提交小米 verify 时要用平台给的值。
+  const returnedChallenge = String(solution.geetest_challenge || solution.challenge || '').trim();
+  const challenge = returnedChallenge || originalChallenge;
+  return { challenge, validate, seccode };
 }
 
 async function submit2Captcha(ctx, config, { gt, challenge, pageUrl, userAgent }) {
@@ -155,21 +165,53 @@ async function poll2Captcha(ctx, config, taskId) {
   throw new Error(`2Captcha 超时（${Math.round(config.timeoutMs / 1000)} 秒）：${lastError}`);
 }
 
+async function submitSelfHosted(ctx, config, { gt, challenge, pageUrl, userAgent }) {
+  const headers = { 'content-type': 'application/json' };
+  if (config.apiKey) headers['x-auth-token'] = config.apiKey;
+  const { status, text } = await fetchText(ctx, `${config.apiBase}/solve`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ gt, challenge, pageUrl, userAgent }),
+  }, config.requestTimeoutMs);
+  let payload;
+  try {
+    payload = JSON.parse(String(text || '').trim());
+  } catch {
+    throw new Error(`自建打码服务返回非 JSON（HTTP ${status}）：${String(text || '').slice(0, 120)}`);
+  }
+  if (!payload || payload.success === false) {
+    throw new Error(`自建打码服务失败：${(payload && payload.error) || `HTTP ${status}`}`);
+  }
+  return extractSolution(payload, challenge);
+}
+
 export async function solveGeetest(ctx, { gt, challenge, pageUrl, userAgent }) {
   const config = captchaConfig(ctx);
-  if (config.provider !== '2captcha') {
-    throw new AppError('UPSTREAM', `不支持的打码平台：${config.provider}（目前支持 2captcha）`, 502);
+  const selfHosted = SELF_HOSTED_PROVIDERS.has(config.provider);
+  if (!selfHosted && config.provider !== '2captcha') {
+    throw new AppError('UPSTREAM', `不支持的打码平台：${config.provider}（支持 2captcha、selfhosted）`, 502);
   }
   if (!config.apiKey) {
-    throw new AppError('UPSTREAM', '签到触发极验人机校验，但未配置 CAPTCHA_API_KEY（2Captcha 打码密钥）', 502);
+    throw new AppError(
+      'UPSTREAM',
+      selfHosted
+        ? '签到触发极验人机校验，但未配置 CAPTCHA_API_KEY（自建打码服务的访问令牌）'
+        : '签到触发极验人机校验，但未配置 CAPTCHA_API_KEY（2Captcha 打码密钥）',
+      502,
+    );
   }
   if (!gt || !challenge) {
     throw new AppError('UPSTREAM', '极验参数不完整（缺少 gt 或 challenge）', 502);
   }
   try {
-    const taskId = await submit2Captcha(ctx, config, { gt, challenge, pageUrl, userAgent });
-    const payload = await poll2Captcha(ctx, config, taskId);
-    const solution = extractSolution(payload, challenge);
+    let solution;
+    if (selfHosted) {
+      solution = await submitSelfHosted(ctx, config, { gt, challenge, pageUrl, userAgent });
+    } else {
+      const taskId = await submit2Captcha(ctx, config, { gt, challenge, pageUrl, userAgent });
+      const payload = await poll2Captcha(ctx, config, taskId);
+      solution = extractSolution(payload, challenge);
+    }
     // 打码结果拿到后不要立刻提交：等 2~3 秒，模拟人工拖动/点选后的反应时间。
     const waitMs = randomInt(config.delayMinMs, config.delayMaxMs);
     if (waitMs > 0) await sleep(waitMs);
