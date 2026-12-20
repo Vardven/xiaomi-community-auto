@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261221c">
+  <link rel="stylesheet" href="/styles.css?v=20261221d">
 </head>
 <body>
   <div id="app" class="app">
@@ -112,74 +112,91 @@
           <h1 class="page-title">设置</h1>
           <button id="resetSettingsBtn" class="btn btn-ghost" hidden>恢复部署时的变量</button>
         </div>
-        <p class="muted small settings-intro">
-          不用记变量名，直接在这里用中文改。设置保存在你自己的存储里，保存后立即生效，优先于部署时填写的变量；密钥类只存不显示，留空表示不修改。
-        </p>
-        <div class="settings-grid">
+        <div class="settings-intro">
+          <span class="settings-intro-mark" aria-hidden="true">✦</span>
+          <p class="muted small">不用记变量名，直接在这里用中文改。设置保存在你自己的存储里，保存后立即生效，优先于部署时填写的变量；密钥类只存不显示，留空表示不修改。</p>
+        </div>
+        <div class="settings-list">
           <!-- 验证服务 -->
           <section class="card settings-card">
-            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🛡</span>验证服务</h3>
-            <p class="muted small">每日签到遇到人机验证时，用哪种方式完成校验。</p>
-            <form id="captchaForm">
-              <label>验证服务方式
-                <select id="setProvider">
-                  <option value="2captcha">第三方打码服务（2Captcha，付费）</option>
-                  <option value="selfhosted">自建求解服务（自己部署，免费）</option>
-                </select>
-              </label>
-              <label id="apiBaseRow" hidden>自建服务地址
-                <input id="setApiBase" type="text" autocomplete="off" placeholder="https://你的域名:8880">
-                <span class="hint">需 http(s) 开头的完整地址；不能直接填裸 IP。</span>
-              </label>
-              <label>服务密钥
-                <input id="setApiKey" type="password" autocomplete="off" placeholder="留空表示不修改">
-                <span class="hint" id="apiKeyHint"></span>
-              </label>
-              <div class="settings-row">
-                <label>识别后等待（秒）<input id="setDelayMin" type="number" min="0" max="60" step="1" required></label>
-                <label>最长等待（秒）<input id="setDelayMax" type="number" min="0" max="60" step="1" required></label>
-              </div>
-              <label>验证超时（秒）<input id="setTimeout" type="number" min="15" max="180" step="1" required></label>
-              <p class="muted small source-note" id="captchaSource"></p>
-              <button class="btn btn-primary btn-block" type="submit">保存验证设置</button>
-            </form>
+            <div class="settings-card-head">
+              <h3 class="card-title"><span class="card-icon" aria-hidden="true">🛡</span>验证服务</h3>
+              <p class="muted small">每日签到遇到人机验证时，用哪种方式完成校验。</p>
+            </div>
+            <div class="settings-card-body">
+              <form id="captchaForm">
+                <label>验证服务方式
+                  <select id="setProvider">
+                    <option value="2captcha">第三方打码服务（2Captcha，付费）</option>
+                    <option value="selfhosted">自建求解服务（自己部署，免费）</option>
+                  </select>
+                </label>
+                <label id="apiBaseRow" hidden>自建服务地址
+                  <input id="setApiBase" type="text" autocomplete="off" placeholder="https://你的域名:8880">
+                  <span class="hint">需 http(s) 开头的完整地址；不能直接填裸 IP。</span>
+                </label>
+                <label>服务密钥
+                  <input id="setApiKey" type="password" autocomplete="off" placeholder="留空表示不修改">
+                  <span class="hint" id="apiKeyHint"></span>
+                </label>
+                <div class="settings-row">
+                  <label>识别后等待（秒）<input id="setDelayMin" type="number" min="0" max="60" step="1" required></label>
+                  <label>最长等待（秒）<input id="setDelayMax" type="number" min="0" max="60" step="1" required></label>
+                  <label>验证超时（秒）<input id="setTimeout" type="number" min="15" max="180" step="1" required></label>
+                </div>
+                <p class="muted small source-note" id="captchaSource"></p>
+                <button class="btn btn-primary settings-save" type="submit">保存验证设置</button>
+              </form>
+            </div>
           </section>
 
-          <!-- 执行记录 -->
+          <!-- 日志保留 -->
           <section class="card settings-card">
-            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🧾</span>日志保留条数</h3>
-            <p class="muted small">每 5~100 条 KV 写入，超出的最旧记录会被自动删除。范围 5-100。</p>
-            <form id="logsForm">
-              <label>保留条数<input id="setLogLimit" type="number" min="5" max="100" step="1" required></label>
-              <p class="muted small source-note" id="logsSource"></p>
-              <button class="btn btn-primary btn-block" type="submit">保存</button>
-            </form>
+            <div class="settings-card-head">
+              <h3 class="card-title"><span class="card-icon" aria-hidden="true">🧾</span>日志保留条数</h3>
+              <p class="muted small">每 5~100 条写入，超出的最旧记录会被自动删除。范围 5-100。</p>
+            </div>
+            <div class="settings-card-body">
+              <form id="logsForm">
+                <label>保留条数<input id="setLogLimit" type="number" min="5" max="100" step="1" required></label>
+                <p class="muted small source-note" id="logsSource"></p>
+                <button class="btn btn-primary settings-save" type="submit">保存</button>
+              </form>
+            </div>
           </section>
 
           <!-- 凭据加密 -->
           <section class="card settings-card">
-            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔐</span>凭据加密</h3>
-            <p class="muted small">设置后，账号凭据会加密后存入你的存储里；不设置则以明文保存。</p>
-            <form id="dataKeyForm">
-              <label>凭据加密密钥
-                <input id="setDataKey" type="password" autocomplete="off" placeholder="留空表示不修改">
-                <span class="hint" id="dataKeyHint"></span>
-              </label>
-              <p class="warn-note">⚠️ 修改或清空会让已加密的账号凭据无法解密，需要重新扫码添加账号；请谨慎操作。</p>
-              <button class="btn btn-primary btn-block" type="submit">保存密钥</button>
-            </form>
+            <div class="settings-card-head">
+              <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔐</span>凭据加密</h3>
+              <p class="muted small">设置后，账号凭据会加密后存入你的存储里；不设置则以明文保存。</p>
+            </div>
+            <div class="settings-card-body">
+              <form id="dataKeyForm">
+                <label>凭据加密密钥
+                  <input id="setDataKey" type="password" autocomplete="off" placeholder="留空表示不修改">
+                  <span class="hint" id="dataKeyHint"></span>
+                </label>
+                <p class="warn-note">⚠️ 修改或清空会让已加密的账号凭据无法解密，需要重新扫码添加账号；请谨慎操作。</p>
+                <button class="btn btn-primary settings-save" type="submit">保存密钥</button>
+              </form>
+            </div>
           </section>
 
           <!-- 修改密码 -->
           <section class="card settings-card">
-            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔑</span>修改密码</h3>
-            <p class="muted small">修改后所有已登录设备需要重新登录。</p>
-            <form id="passwordForm">
-              <label>当前密码 <input id="currentPassword" type="password" autocomplete="current-password" required></label>
-              <label>新密码（至少 8 位）<input id="nextPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
-              <label>确认新密码 <input id="confirmPassword" type="password" autocomplete="new-password" placeholder="再输一次" required></label>
-              <button class="btn btn-primary btn-block" type="submit">更新密码</button>
-            </form>
+            <div class="settings-card-head">
+              <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔑</span>修改密码</h3>
+              <p class="muted small">修改后所有已登录设备需要重新登录。</p>
+            </div>
+            <div class="settings-card-body">
+              <form id="passwordForm">
+                <label>当前密码 <input id="currentPassword" type="password" autocomplete="current-password" required></label>
+                <label>新密码（至少 8 位）<input id="nextPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+                <label>确认新密码 <input id="confirmPassword" type="password" autocomplete="new-password" placeholder="再输一次" required></label>
+                <button class="btn btn-primary settings-save" type="submit">更新密码</button>
+              </form>
+            </div>
           </section>
         </div>
 
@@ -263,6 +280,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261221c"></script>
+  <script src="/app.js?v=20261221d"></script>
 </body>
 </html>
