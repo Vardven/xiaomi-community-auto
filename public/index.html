@@ -50,8 +50,8 @@
           建议在 Cloudflare 后台给 Worker 添加 Secret <code>DATA_KEY</code>（任意随机字符串），之后保存的凭据会加密存储。
         </div>
         <div id="captchaBanner" class="banner" hidden>
-          未设置 <code>CAPTCHA_API_KEY</code>：每日签到触发极验人机校验时无法自动打码。
-          请在 Worker 设置 Secret <code>CAPTCHA_API_KEY</code>（2Captcha API key），并保留默认 2~3 秒提交延迟。
+          未设置 <code>CAPTCHA_API_KEY</code>：每日签到触发人机校验时无法自动打码。
+          请在 Worker 设置 Secret <code>CAPTCHA_API_KEY</code>（2Captcha API key 或自建服务令牌），并保留默认 2~3 秒提交延迟。
         </div>
 
         <div class="section-head">
@@ -86,7 +86,8 @@
           </form>
           <p class="muted small">
             定时规则：Cron 每 5 分钟检查一次；账号到设定时间后 60 分钟内执行，失败自动重试（每天最多 4 次自动尝试，间隔至少 10 分钟），全部完成当天不再重复跑。
-            浏览帖子任务会真实等待 10 秒以上再上报。每日签到触发极验时会自动调用 2Captcha 打码（识别完成后等待 2~3 秒再提交验证）；未配置 <code>CAPTCHA_API_KEY</code> 时本轮会如实报错并等待重试。
+            浏览帖子任务会真实等待 10 秒以上再上报。每日签到触发人机校验时会自动调用打码服务（识别完成后等待 2~3 秒再提交验证）；未配置 <code>CAPTCHA_API_KEY</code> 时本轮会如实报错并等待重试。
+            手动执行时，签到验证会优先在面板所在浏览器本地网络请求验证页并提交验证，打码仍由 Worker 调用 <code>CAPTCHA_PROVIDER</code>（自建服务下由签到中继直接返回 token），失败自动回退 Worker；定时任务走 Worker 出口。
           </p>
         </div>
       </section>
@@ -160,6 +161,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261220a"></script>
+  <script src="/app.js?v=20261220b"></script>
 </body>
 </html>

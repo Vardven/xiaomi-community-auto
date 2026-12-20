@@ -11,8 +11,10 @@ import {
   getQrSession, putAccounts, putAuth, putLoginGuard, putQrSession,
 } from './store.js';
 import {
-  adoptCookies, doWxCheckin, exchangeCommunityCookies, fetchDailyTasks, fetchProfile, fetchQrImage, pollQrLogin, startQrLogin,
+  adoptCookies, buildCheckinVerifyRequest, doWxCheckin, exchangeCommunityCookies, fetchDailyTasks, fetchProfile,
+  fetchQrImage, pollQrLogin, solveCheckinCaptcha, startQrLogin,
 } from './xiaomi.js';
+import { captchaConfig, isSelfHostedProvider, solveXiaomiCheckinToken } from './captcha.js';
 import { AppError, beijingParts, fail, isoNow, maskMiddle, ok, parseTime, randomId, randomString, timeText } from './util.js';
 
 async function readBody(request) {
@@ -51,6 +53,32 @@ function sanitizeAccount(account, today) {
     createdAt: account.createdAt || '',
     updatedAt: account.updatedAt || '',
   };
+}
+
+function checkinAlreadyDone(account, today) {
+  const last = account.lastRun;
+  if (!last || last.date !== today) return false;
+  return (Array.isArray(last.tasks) ? last.tasks : []).some(
+    (task) => task.key === 'checkin' && (task.result === 'done' || task.result === 'already_done'),
+  );
+}
+
+function normalizeCheckinTokens(body, accountId = '') {
+  const tokens = {};
+  if (body && body.checkinTokens && typeof body.checkinTokens === 'object') {
+    for (const [key, value] of Object.entries(body.checkinTokens)) {
+      if (typeof value === 'string' && value.trim()) tokens[key] = value.trim().slice(0, 4096);
+    }
+  }
+  if (body && typeof body.checkinToken === 'string' && body.checkinToken.trim()) {
+    const token = body.checkinToken.trim().slice(0, 4096);
+    if (accountId) tokens[accountId] = token;
+    else {
+      // run-all 传单个 checkinToken 时应用到所有账号，由 run 时按账号 id 取用。
+      tokens['*'] = token;
+    }
+  }
+  return tokens;
 }
 
 function applySettings(account, body) {
@@ -283,7 +311,9 @@ export async function handleApi(ctx, request, url) {
   }
 
   if (path === '/api/run-all' && method === 'POST') {
-    const log = await runAccounts(ctx, { trigger: 'manual' });
+    const body = await readBody(request);
+    const checkinTokens = normalizeCheckinTokens(body);
+    const log = await runAccounts(ctx, { trigger: 'manual', options: { checkinTokens } });
     const accounts = await getAccounts(ctx);
     return ok({ log, accounts: accounts.map((account) => sanitizeAccount(account, today)) });
   }
@@ -292,7 +322,7 @@ export async function handleApi(ctx, request, url) {
     return ok({ logs: await getLogs(ctx) });
   }
 
-  const accountMatch = path.match(/^\/api\/accounts\/([^/]+)(\/(run|refresh|wxcheck|renew))?$/);
+  const accountMatch = path.match(/^\/api\/accounts\/([^/]+)(\/(run|refresh|wxcheck|renew|checkin\/prepare|checkin\/solve))?$/);
   if (accountMatch) {
     const [, id, , action] = accountMatch;
     const accounts = await getAccounts(ctx);
@@ -309,8 +339,48 @@ export async function handleApi(ctx, request, url) {
       await putAccounts(ctx, accounts.filter((item) => item.id !== id));
       return ok({ deleted: true });
     }
+    if (action === 'checkin/prepare' && method === 'POST') {
+      if (account.tasks && account.tasks.checkin === false) return ok({ skip: true, reason: '每日签到未启用' });
+      if (checkinAlreadyDone(account, today)) return ok({ alreadyDone: true });
+      // 只生成请求体，不在这里发网络请求；由面板所在浏览器直接 POST，
+      // 让 /captcha/v2/data 使用面板本地（中国大陆）IP。
+      const verifyRequest = await buildCheckinVerifyRequest(ctx, null, { browser: true });
+      return ok({ request: verifyRequest });
+    }
+    if (action === 'checkin/solve' && method === 'POST') {
+      const body = await readBody(request);
+      const captchaUrl = String(body.captchaUrl || '').trim();
+      if (!captchaUrl || captchaUrl.length > 4096) throw new AppError('BAD_REQUEST', '验证页 URL 无效');
+      let parsed;
+      try {
+        parsed = new URL(captchaUrl);
+      } catch {
+        throw new AppError('BAD_REQUEST', '验证页 URL 无效');
+      }
+      if (parsed.protocol !== 'https:' || !/^([a-z0-9-]+\.)*sec\.xiaomi\.com$/i.test(parsed.hostname)) {
+        throw new AppError('BAD_REQUEST', '验证页 URL 必须来自 *.sec.xiaomi.com');
+      }
+      const userAgent = String(body.userAgent || '').trim().slice(0, 300);
+      // selfhosted：自建 /solve 算出的 validate 会被 verify 拒绝，直接走签到中继
+      // （由自建服务经其国内出口走完验证页并换回 token），浏览器无需再做 JSONP 提交。
+      if (isSelfHostedProvider(captchaConfig(ctx).provider)) {
+        try {
+          const token = await solveXiaomiCheckinToken(ctx, {
+            k: parsed.searchParams.get('k') || undefined,
+            locale: parsed.searchParams.get('locale') || undefined,
+          });
+          return ok({ token });
+        } catch (err) {
+          throw new AppError('UPSTREAM', `获取签到校验 token 失败：${String((err && err.message) || err)}`, 502);
+        }
+      }
+      const solved = await solveCheckinCaptcha(ctx, captchaUrl, userAgent ? { userAgent } : {});
+      return ok(solved);
+    }
     if (action === 'run' && method === 'POST') {
-      const log = await runAccounts(ctx, { trigger: 'single', accountIds: [id] });
+      const body = await readBody(request);
+      const checkinTokens = normalizeCheckinTokens(body, id);
+      const log = await runAccounts(ctx, { trigger: 'single', accountIds: [id], options: { checkinTokens } });
       const fresh = await getAccounts(ctx);
       return ok({
         log,

@@ -29,6 +29,93 @@ async function api(path, options = {}) {
   return data.data;
 }
 
+function beijingToday() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+function checkinAlreadyDone(account) {
+  const last = account && account.lastRun;
+  if (!last || last.date !== beijingToday()) return false;
+  return (last.tasks || []).some(
+    (task) => task.key === 'checkin' && (task.result === 'done' || task.result === 'already_done'),
+  );
+}
+
+function jsonpVerify(baseUrl, params) {
+  return new Promise((resolve, reject) => {
+    const callback = `miVerify_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
+    const url = new URL(baseUrl);
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+    }
+    url.searchParams.set('callback', callback);
+    const script = document.createElement('script');
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      try { delete window[callback]; } catch { window[callback] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+    window[callback] = (data) => { cleanup(); resolve(data); };
+    script.onerror = () => { cleanup(); reject(new Error('小米验证接口加载失败')); };
+    timer = setTimeout(() => { cleanup(); reject(new Error('小米验证超时')); }, 30000);
+    script.src = url.toString();
+    document.body.appendChild(script);
+  });
+}
+
+// 手动执行时，用面板所在浏览器（中国大陆 IP）完成 /captcha/v2/data 与 JSONP 验证；
+// 打码仍由 Worker 调 CAPTCHA_PROVIDER。返回的 token 交给 Worker 的 /run 接口。
+async function browserCheckinToken(account) {
+  if (!account) return '';
+  if (account.tasks && account.tasks.checkin === false) return '';
+  if (checkinAlreadyDone(account)) return '';
+  const prep = await api(`/api/accounts/${account.id}/checkin/prepare`, { method: 'POST', body: {} });
+  if (prep.skip || prep.alreadyDone) return '';
+  const req = prep.request;
+  if (!req || !req.url) throw new Error('面板未返回验证请求');
+  const resp = await fetch(req.url, {
+    method: req.method || 'POST',
+    headers: req.headers,
+    body: req.body,
+    credentials: 'omit',
+  });
+  const json = await resp.json().catch(() => null);
+  if (!resp.ok || !json) throw new Error(`小米验证接口 HTTP ${resp.status}`);
+  const inner = (json.data || json.entity) || {};
+  if (inner.result && inner.token) return String(inner.token);
+  if (!inner.url) throw new Error(json.msg || '小米未返回验证页');
+  const solved = await api(`/api/accounts/${account.id}/checkin/solve`, {
+    method: 'POST',
+    body: { captchaUrl: inner.url, userAgent: navigator.userAgent },
+  });
+  // selfhosted 下服务端直接返回签到 token（走签到中继），无需浏览器再做 JSONP 提交。
+  if (solved && solved.token) return String(solved.token);
+  const result = await jsonpVerify(solved.verifyUrl, solved.params);
+  const verified = (result && (result.data || result.entity)) || {};
+  const token = (verified && verified.token) || (result && result.token) || '';
+  if (!token) throw new Error((result && result.msg) || '小米验证未通过');
+  return String(token);
+}
+
+async function collectBrowserCheckinTokens(list, onProgress) {
+  const tokens = {};
+  for (let i = 0; i < list.length; i += 1) {
+    const account = list[i];
+    if (onProgress) onProgress(`本地验证 ${i + 1}/${list.length}…`);
+    try {
+      const token = await browserCheckinToken(account);
+      if (token) tokens[account.id] = token;
+    } catch (err) {
+      console.warn('本地验证失败，交给 Worker 处理：', err);
+      toast(`${account.name || '账号'} 本地验证失败：${err.message}`);
+    }
+  }
+  return tokens;
+}
+
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
@@ -129,9 +216,21 @@ function renderAccounts() {
     card.querySelector('.run-btn').addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       btn.disabled = true;
-      btn.textContent = '执行中…（浏览任务约 10 秒）';
+      btn.textContent = '本地验证中…';
       try {
-        const data = await api(`/api/accounts/${id}/run`, { method: 'POST' });
+        const account = accounts.find((item) => item.id === id) || { id };
+        let token = '';
+        try {
+          token = await browserCheckinToken(account);
+        } catch (err) {
+          console.warn('本地验证失败，回退 Worker：', err);
+          toast(`本地验证失败，回退 Worker：${err.message}`);
+        }
+        btn.textContent = '执行中…（浏览任务约 10 秒）';
+        const data = await api(`/api/accounts/${id}/run`, {
+          method: 'POST',
+          body: token ? { checkinToken: token } : {},
+        });
         replaceAccount(data.account);
         toast(data.log.entries[0] ? data.log.entries[0].message : '执行完成');
         loadLogs();
@@ -350,9 +449,12 @@ $('runAllBtn').addEventListener('click', async (event) => {
   const btn = event.currentTarget;
   if (!accounts.length) { toast('还没有账号，先扫码添加'); return; }
   btn.disabled = true;
-  btn.textContent = '执行中…';
+  btn.textContent = '本地验证中…';
   try {
-    const data = await api('/api/run-all', { method: 'POST' });
+    const targets = accounts.filter((account) => account.enabled !== false);
+    const checkinTokens = await collectBrowserCheckinTokens(targets, (text) => { btn.textContent = text; });
+    btn.textContent = '执行中…';
+    const data = await api('/api/run-all', { method: 'POST', body: { checkinTokens } });
     accounts = data.accounts;
     renderAccounts();
     const s = data.log.summary;

@@ -7,7 +7,9 @@ import { runAccounts } from '../src/run.js';
 import { accountsDueAt } from '../src/schedule.js';
 import { createContext, getAccounts, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, fail, parseTime } from '../src/util.js';
-import { buildVerifyPayload, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt } from '../src/xiaomi.js';
+import {
+  buildVerifyPayload, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
+} from '../src/xiaomi.js';
 import {
   captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
 } from '../src/captcha.js';
@@ -798,4 +800,226 @@ test('每日签到：启用 checkin 后自动过极验并上报 token', async ()
   assert.equal(log.entries[0].growth, 5);
   assert.equal(log.entries[0].tasks[0].key, 'checkin');
   assert.equal(log.entries[0].tasks[0].result, 'done');
+});
+
+test('浏览器本地验证：selfhosted 下 prepare 只生成请求，solve 走签到中继返回 token', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u === 'https://solver.example/xiaomi/checkin-token') {
+      const body = JSON.parse(String(init.body || '{}'));
+      assert.equal(body.k, '3dc42a135a8d45118034d1ab68213073');
+      assert.equal(body.locale, 'zh_CN');
+      assert.equal(init.headers['x-auth-token'], 'solver-key');
+      return jsonResponse({ success: true, token: 'relay-token-local', proxy: '127.0.0.1:1080' });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    SETUP_TOKEN: 'setup-secret',
+    PBKDF2_ITERATIONS: '1000',
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_BASE: 'https://solver.example',
+    CAPTCHA_API_KEY: 'solver-key',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  const setupReq = new Request('https://panel.example/api/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'password123', setupToken: 'setup-secret' }),
+  });
+  const setupRes = await handleApi(ctx, setupReq, new URL(setupReq.url));
+  assert.equal((await setupRes.json()).ok, true);
+  const cookie = setupRes.headers.get('set-cookie').split(';')[0];
+  await putAccounts(ctx, [{
+    id: 'acc_1',
+    name: '测试',
+    userId: '12345',
+    passToken: 'pt',
+    cookies: { miui_vip_ph: 'ph', cUserId: 'cu' },
+    enabled: true,
+    tasks: { checkin: true },
+  }]);
+  const call = async (path, body) => {
+    const request = new Request(`https://panel.example${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(body || {}),
+    });
+    try {
+      const response = await handleApi(ctx, request, new URL(request.url));
+      return { status: response.status, data: await response.json() };
+    } catch (err) {
+      return { status: err.status || 500, data: { ok: false, error: { code: err.code, message: err.message } } };
+    }
+  };
+
+  const prep = await call('/api/accounts/acc_1/checkin/prepare', {});
+  assert.equal(prep.data.ok, true);
+  const req = prep.data.data.request;
+  assert.match(req.url, /^https:\/\/verify\.sec\.xiaomi\.com\/captcha\/v2\/data\?/);
+  assert.equal(req.method, 'POST');
+  assert.equal(req.headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.equal(req.headers['x-requested-with'], 'com.xiaomi.vipaccount');
+  assert.equal(req.headers['user-agent'], undefined);
+  assert.equal(req.headers.origin, undefined);
+  assert.equal(req.headers.referer, undefined);
+  assert.equal(req.headers.cookie, undefined);
+  const form = new URLSearchParams(req.body);
+  assert.ok(form.get('s'));
+  assert.ok(form.get('d'));
+  assert.equal(form.get('a'), 'GROW_UP_CHECKIN');
+  assert.equal(calls.length, 0, 'prepare 不应向小米发请求');
+
+  const captchaUrl = 'https://static-verify.sec.xiaomi.com/v2/html/check.html?t=7&k=3dc42a135a8d45118034d1ab68213073&e=enc-local&c=gt-local&l=ch-local&locale=zh_CN';
+  const solved = await call('/api/accounts/acc_1/checkin/solve', { captchaUrl, userAgent: 'Mozilla/5.0 Test' });
+  assert.equal(solved.data.ok, true);
+  assert.equal(solved.data.data.token, 'relay-token-local');
+  assert.equal(solved.data.data.verifyUrl, undefined, 'selfhosted 下直接返回 token，不再让浏览器做 JSONP');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://solver.example/xiaomi/checkin-token');
+
+  const bad = await call('/api/accounts/acc_1/checkin/solve', {
+    captchaUrl: 'https://evil.example/check.html?t=7&c=a&l=b',
+  });
+  assert.equal(bad.data.ok, false);
+  assert.equal(bad.data.error.code, 'BAD_REQUEST');
+  assert.equal(calls.length, 1, '非法验证页 URL 不应触发中继请求');
+});
+
+test('浏览器本地验证：/run 使用传入 token，不再请求 /captcha/v2/data', async () => {
+  let checkinCalls = 0;
+  let captchaDataCalls = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('getCheckinPageCakeList')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        data: [{
+          head: { title: '每日任务' },
+          data: [{ title: '每日签到', desc: '签到奖励随机', showType: 1 }],
+        }],
+      });
+    }
+    if (u.includes('/captcha/v2/data')) {
+      captchaDataCalls += 1;
+      throw new Error('不应由 Worker 请求 /captcha/v2/data');
+    }
+    if (u.includes('checkinV2')) {
+      checkinCalls += 1;
+      assert.equal(init.body.get('token'), 'browser-token-1');
+      return jsonResponse({ status: 200, message: 'success', entity: { score: 5 } });
+    }
+    if (u.includes('mineInfo')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        entity: { userInfo: { userId: '12345', miNikeName: '测试', vipInfo: { growPointInfo: { points: 100 } } } },
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    SETUP_TOKEN: 'setup-secret',
+    PBKDF2_ITERATIONS: '1000',
+  }, fetchImpl);
+  const setupReq = new Request('https://panel.example/api/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'password123', setupToken: 'setup-secret' }),
+  });
+  const setupRes = await handleApi(ctx, setupReq, new URL(setupReq.url));
+  assert.equal((await setupRes.json()).ok, true);
+  const cookie = setupRes.headers.get('set-cookie').split(';')[0];
+  await putAccounts(ctx, [{
+    id: 'acc_1',
+    name: '测试',
+    userId: '12345',
+    passToken: 'pt',
+    passTokenRefreshedAt: new Date().toISOString(),
+    cookies: { miui_vip_ph: 'ph', cUserId: 'cu' },
+    enabled: true,
+    tasks: { checkin: true, wxCheckin: false, browsePost: false, carrot: false },
+  }]);
+  const request = new Request('https://panel.example/api/accounts/acc_1/run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ checkinToken: 'browser-token-1' }),
+  });
+  const response = await handleApi(ctx, request, new URL(request.url));
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.data.log.entries[0].result, 'success');
+  assert.equal(body.data.log.entries[0].tasks[0].key, 'checkin');
+  assert.equal(body.data.log.entries[0].tasks[0].result, 'done');
+  assert.equal(checkinCalls, 1);
+  assert.equal(captchaDataCalls, 0);
+});
+
+test('浏览器本地验证：/run-all 按账号传递 checkinTokens', async () => {
+  let checkinCalls = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('getCheckinPageCakeList')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        data: [{
+          head: { title: '每日任务' },
+          data: [{ title: '每日签到', desc: '签到奖励随机', showType: 1 }],
+        }],
+      });
+    }
+    if (u.includes('checkinV2')) {
+      checkinCalls += 1;
+      assert.equal(init.body.get('token'), 'browser-token-all');
+      return jsonResponse({ status: 200, message: 'success', entity: { score: 5 } });
+    }
+    if (u.includes('mineInfo')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        entity: { userInfo: { userId: '12345', miNikeName: '测试', vipInfo: { growPointInfo: { points: 100 } } } },
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    SETUP_TOKEN: 'setup-secret',
+    PBKDF2_ITERATIONS: '1000',
+  }, fetchImpl);
+  const setupReq = new Request('https://panel.example/api/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'password123', setupToken: 'setup-secret' }),
+  });
+  const setupRes = await handleApi(ctx, setupReq, new URL(setupReq.url));
+  assert.equal((await setupRes.json()).ok, true);
+  const cookie = setupRes.headers.get('set-cookie').split(';')[0];
+  await putAccounts(ctx, [{
+    id: 'acc_1',
+    name: '测试',
+    userId: '12345',
+    passToken: 'pt',
+    passTokenRefreshedAt: new Date().toISOString(),
+    cookies: { miui_vip_ph: 'ph', cUserId: 'cu' },
+    enabled: true,
+    tasks: { checkin: true, wxCheckin: false, browsePost: false, carrot: false },
+  }]);
+  const request = new Request('https://panel.example/api/run-all', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ checkinTokens: { acc_1: 'browser-token-all' } }),
+  });
+  const response = await handleApi(ctx, request, new URL(request.url));
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.data.log.entries[0].result, 'success');
+  assert.equal(checkinCalls, 1);
 });
