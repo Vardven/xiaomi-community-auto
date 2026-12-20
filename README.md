@@ -70,11 +70,11 @@ npm run deploy
 3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
 4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
 5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。2Captcha 新版接口默认走 `https://api.2captcha.com`，旧的 `https://2captcha.com` 配置会自动归一。
-6. **可选：自建打码（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建极验求解服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务实现 `POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`。小米签到触发的是极验「按顺序点选图标」题型（GeeTest v3 click），服务端需支持该题型（如 `bili_ticket_gt_python` 的 `ClickPy`）。默认 `CAPTCHA_PROVIDER=2captcha`。
+6. **可选：自建打码（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建极验求解服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务实现 `POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`。小米签到触发的是极验「按顺序点选图标」题型（GeeTest v3 click），服务端需支持该题型（如 `bili_ticket_gt_python` 的 `ClickPy`）。如果小米验证页返回 `t=4/5`（reCAPTCHA Enterprise），selfhosted 会自动去掉账号 Cookie 重试，尽量换回 GeeTest；仍拿不到 GeeTest 挑战时会明确报错，此时请切回 `CAPTCHA_PROVIDER=2captcha`。默认 `CAPTCHA_PROVIDER=2captcha`；`CHECKIN_VERIFY_COOKIE=1` 可强制向 verify 接口发送账号 Cookie（默认不发送，更不容易触发 reCAPTCHA）。
 
 ## ⚠️ 必须知道的限制
 
-- **每日签到与人机验证打码**：小米社区每日签到接口要求行为校验 token，实测会触发极验图标点选（验证页 `t=7`，GeeTest v3），部分场景会返回 `t=4/5` 的 reCAPTCHA Enterprise。项目按验证页类型自动分流：GeeTest 用 2Captcha `GeeTestTaskProxyless`，reCAPTCHA Enterprise 用 `RecaptchaV2EnterpriseTaskProxyless`，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。打码会产生第三方费用，识别成功率和耗时取决于 2Captcha；若设 `CAPTCHA_PROVIDER=selfhosted`，GeeTest 会改走自建 `/solve` 服务（reCAPTCHA 仍走 2Captcha）。如遇风控升级或持续失败，可关闭卡片上的「每日签到」开关，只保留其他任务。
+- **每日签到与人机验证打码**：小米社区每日签到接口要求行为校验 token，实测会触发极验图标点选（验证页 `t=7`，GeeTest v3），部分场景（尤其请求里带账号 Cookie 时）会返回 `t=4/5` 的 reCAPTCHA Enterprise。项目按验证页类型自动分流：GeeTest 用 2Captcha `GeeTestTaskProxyless` 或 selfhosted `/solve`，reCAPTCHA Enterprise 仅支持 2Captcha `RecaptchaV2EnterpriseTaskProxyless`，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。打码会产生第三方费用，识别成功率和耗时取决于 2Captcha；若设 `CAPTCHA_PROVIDER=selfhosted`，遇到 reCAPTCHA 会先去 Cookie 重试争取拿回 GeeTest，仍失败则明确报“仅支持 2captcha”。如遇风控升级或持续失败，可切回 2captcha，或关闭卡片上的「每日签到」开关，只保留其他任务。
 - **不要频繁重试**：每日签到按随机时段执行，失败后遵循 60 分钟窗口和重试间隔；不建议手动连续点「立即执行」刷验证码，容易触发更高风控。
 - **出口 IP 风控**：部署在哪就走哪的 IP。家宽 IP（NAS 版）最稳；Cloudflare/服务器机房 IP 更容易被小米限流或校验。扫码失败可稍后重试，或用手动导入；任务失败原因会原样写进日志。
 - **passToken 等同账号凭据**：它存在你自己的 KV 里（设了 `DATA_KEY` 则加密）。不要把面板域名 + 管理员密码发给别人，不要把 KV 导出文件发到公开场合。passToken 失效时重新扫码即可，程序也会在 SSO 跳转时自动同步小米滚动续期的新 passToken。
@@ -93,6 +93,9 @@ npm run deploy
 
 **打码平台返回 HTTP 403 error code: 1003**
 通常是 Worker 访问旧的 `https://2captcha.com` 被 Cloudflare 边缘拦截。新版默认使用 `https://api.2captcha.com`，并会把 `CAPTCHA_API_BASE=https://2captcha.com` 自动归一；若仍失败，检查 `CAPTCHA_API_BASE` 是否被设成了其他自定义地址。
+
+**selfhosted 报“reCAPTCHA Enterprise 目前仅支持 2captcha（当前：selfhosted）”**
+说明小米验证页返回了 `t=4/5`（reCAPTCHA Enterprise），而自建服务只实现了 GeeTest。程序已自动尝试去掉账号 Cookie（以及不带账号身份）重新请求 `/captcha/v2/data`，尽量换回 `t=7` 的 GeeTest 图标点选；若三次请求仍全是 reCAPTCHA，就只能把 Cloudflare 的 `CAPTCHA_PROVIDER` 改回 `2captcha` 并配置 2Captcha Key，或暂时关闭每日签到。
 
 **到点了没执行**
 确认卡片「启用定时」开着、时间是北京时间；看执行记录和 `npx wrangler tail` 的 `cron_tick` 日志（`dueAccounts` 为 0 说明这一轮没有账号到点）。注意重试窗口是设定时间后 60 分钟，窗口外不再补跑，可手动执行。
@@ -115,7 +118,7 @@ Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与�
 ```
 
 - 扫码：`account.xiaomi.com/longPolling/loginUrl` 下发二维码 PNG 与长轮询地址，服务端代理图片、长轮询状态，成功后拿到 `userId`/`passToken`，再走社区 App SSO 换 `miui_vip_ph` 会话 Cookie。
-- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现），触发人机校验时按验证页 `t` 分流：`t=4/5` 走 2Captcha reCAPTCHA Enterprise，其余带 `c`/`l` 的走 2Captcha GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
+- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现），触发人机校验时按验证页 `t` 分流：`t=4/5` 走 2Captcha reCAPTCHA Enterprise，其余带 `c`/`l` 的走 2Captcha GeeTest 或 selfhosted `/solve`（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token。默认不向 verify 接口发送账号 Cookie；selfhosted 遇到 `t=4/5` 时会自动去 Cookie / 去账号身份重试 `/captcha/v2/data`，争取拿回 GeeTest 挑战。浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
 - 调度：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路，对抗 Cloudflare cron 分钟级漂移；绝大多数轮询只读 1 次 KV。
 - 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验 / reCAPTCHA 打码与 JSONP 验证换 token 全流程均为模拟上游的单测）。
 

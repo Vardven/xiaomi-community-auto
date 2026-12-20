@@ -73,6 +73,7 @@ const env = {
   CAPTCHA_REQUEST_TIMEOUT_MS: process.env.CAPTCHA_REQUEST_TIMEOUT_MS || '',
   CAPTCHA_DELAY_MIN_MS: process.env.CAPTCHA_DELAY_MIN_MS || '',
   CAPTCHA_DELAY_MAX_MS: process.env.CAPTCHA_DELAY_MAX_MS || '',
+  CHECKIN_VERIFY_COOKIE: process.env.CHECKIN_VERIFY_COOKIE || '',
 };
 
 const server = createServer(async (req, res) => {
