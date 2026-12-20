@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { hashPassword, verifyPassword } from '../src/auth.js';
 import { handleApi } from '../src/api.js';
@@ -1156,4 +1159,20 @@ test('Worker 入口会加载面板设置再处理请求', async () => {
   assert.equal(body.data.captchaProvider, 'selfhosted');
   assert.equal(body.data.settingsConfigured, true);
   assert.equal(body.data.dataKeyConfigured, false);
+});
+
+test('面板结构：左侧分类导航与右侧视图一一对应，DOM 引用完整', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const html = readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const refs = new Set([...js.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]));
+  assert.deepEqual([...refs].filter((id) => !ids.has(id)), [], 'app.js 引用的 id 必须都在 HTML 中定义');
+  const views = [...html.matchAll(/id="view-([a-z]+)"/g)].map((m) => m[1]);
+  const navs = [...html.matchAll(/data-view="([a-z]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(views.sort(), navs.sort(), '每个分类都要有对应的内容区');
+  assert.deepEqual(views, ['logs', 'overview', 'settings']);
+  assert.match(html, /id="sidebar"[^>]*hidden/);
+  assert.match(js, /function switchView\(/);
+  assert.match(js, /function initNav\(/);
 });

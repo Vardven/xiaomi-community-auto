@@ -303,12 +303,15 @@ async function loadAccounts() {
   $('dataKeyBanner').hidden = data.dataKeyConfigured;
   const captchaBanner = $('captchaBanner');
   if (captchaBanner) captchaBanner.hidden = data.captchaConfigured;
+  $('navAccountCount').textContent = String(accounts.length);
+  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`;
   renderAccounts();
 }
 
 async function loadLogs() {
   try {
     const data = await api('/api/logs');
+    $('navLogCount').textContent = String(data.logs.length);
     if (!data.logs.length) {
       $('logList').innerHTML = '<div class="log-item muted">暂无执行记录</div>';
       return;
@@ -330,6 +333,7 @@ async function loadLogs() {
       </div>`;
     }).join('');
   } catch (err) {
+    $('navLogCount').textContent = '0';
     $('logList').innerHTML = `<div class="log-item error">${esc(err.message)}</div>`;
   }
 }
@@ -478,6 +482,35 @@ $('resetSettingsBtn').addEventListener('click', async () => {
   } catch (err) { toast(err.message); }
 });
 
+// ---------- 左侧分类导航 ----------
+const VIEWS = ['overview', 'logs', 'settings'];
+
+function switchView(view, { updateHash = true } = {}) {
+  const target = VIEWS.includes(view) ? view : 'overview';
+  for (const name of VIEWS) $(`view-${name}`).hidden = name !== target;
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    const active = btn.dataset.view === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-current', active ? 'page' : 'false');
+  });
+  $('runAllBtn').hidden = target !== 'overview';
+  if (target === 'logs') loadLogs();
+  if (target === 'settings') loadSettings();
+  if (updateHash && location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`);
+}
+
+let navReady = false;
+function initNav() {
+  if (!navReady) {
+    navReady = true;
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+    window.addEventListener('hashchange', () => switchView((location.hash || '').replace(/^#/, ''), { updateHash: false }));
+  }
+  switchView((location.hash || '').replace(/^#/, ''), { updateHash: false });
+}
+
 // ---------- 初始化 ----------
 async function init() {
   const status = await api('/api/status');
@@ -485,14 +518,17 @@ async function init() {
   if (status.authed) {
     $('authView').hidden = true;
     $('mainView').hidden = false;
-    $('runAllBtn').hidden = false;
+    $('sidebar').hidden = false;
     $('logoutBtn').hidden = false;
     await loadAccounts();
     loadLogs();
     loadSettings();
+    initNav();
     return;
   }
   $('mainView').hidden = true;
+  $('sidebar').hidden = true;
+  $('runAllBtn').hidden = true;
   $('authView').hidden = false;
   if (!status.initialized) {
     $('authTitle').textContent = '首次使用：设置管理员密码';
