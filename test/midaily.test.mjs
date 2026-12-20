@@ -376,6 +376,29 @@ test('签到 token：触发极验 -> 2Captcha -> verify 换 token', async () => 
   assert.ok(calls.some((u) => u.includes('/gt/dk/verify')));
 });
 
+test('每日签到：verify 请求携带账号 Cookie 与 uid，服务端信任时直接返回 token', async () => {
+  let seen = null;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/captcha/v2/data')) {
+      seen = init;
+      return jsonResponse({ code: 0, data: { result: true, token: 'trusted-token' } });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({ MI_KV: memKv() }, fetchImpl);
+  const token = await fetchCheckinToken(ctx, {
+    userId: 'u-1',
+    passToken: 'pt-1',
+    cUserId: 'cu-1',
+    cookies: { cUserId: 'cu-1', miui_vip_ph: 'ph-1' },
+  });
+  assert.equal(token, 'trusted-token');
+  assert.ok(String(seen.headers.cookie).includes('passToken=pt-1'));
+  assert.ok(String(seen.headers.cookie).includes('cUserId=cu-1'));
+  assert.ok(String(seen.headers.cookie).includes('miui_vip_ph=ph-1'));
+});
+
 test('每日签到：启用 checkin 后自动过极验并上报 token', async () => {
   const state = { calls: [], checkinDone: false };
   const fetchImpl = async (url, init = {}) => {

@@ -362,10 +362,10 @@ async function aesCbcEncrypt(keyText, plainText) {
 
 /**
  * 行为校验明文（JSON）：模拟在社区 App 签到页停留 1.5~3.5 秒后点击签到的环境数据。
- * 字段口径与当前 App 端一致（type=1、uid 为空、nonce.r 为随机大整数）；
+ * 字段口径与当前 App 端一致（type=1、uid 优先用账号 cUserId、nonce.r 为随机大整数）；
  * 旧的 type=0 空环境格式已被校验服务以 invalid data 拒绝（2026-12 实测）。
  */
-export function buildVerifyPayload(nowMs) {
+export function buildVerifyPayload(nowMs, uid = '') {
   const startMs = nowMs - (1500 + Math.floor(Math.random() * 2000));
   const href = 'https://web.vip.miui.com/page/info/mio/mio/checkIn?app_version=dev.260301';
   const sha1Empty = 'da39a3ee5e6b4b0d3255bfef95601890afd80709';
@@ -389,31 +389,40 @@ export function buildVerifyPayload(nowMs) {
     action,
     force: false,
     talkBack: false,
-    uid: '',
+    uid: uid || '',
     nonce: { t: Math.floor(nowMs / 1000), r: Math.floor(Math.random() * 9007199254740991) },
     version: '2.0',
     scene: 'GROW_UP_CHECKIN',
   });
 }
 
-export async function fetchCheckinToken(ctx) {
+export async function fetchCheckinToken(ctx, account = null) {
   const key = randomString(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890!@#$%^&*()-=_+~`{}[]|:<>?/.');
-  const payload = buildVerifyPayload(ctx.now());
+  const uid = account ? String((account.cookies && account.cookies.cUserId) || account.cUserId || account.userId || '') : '';
+  const payload = buildVerifyPayload(ctx.now(), uid);
   const body = new URLSearchParams({
     s: bytesToBase64(rsaPkcs1Encrypt(new TextEncoder().encode(bytesToBase64(new TextEncoder().encode(key))))),
     d: await aesCbcEncrypt(key, payload),
     a: 'GROW_UP_CHECKIN',
   });
   const params = new URLSearchParams({ k: '3dc42a135a8d45118034d1ab68213073', locale: 'zh_CN', _t: String(ctx.now()) });
+  const verifyHeaders = {
+    'user-agent': CAPTCHA_UA,
+    'content-type': 'application/x-www-form-urlencoded',
+    origin: 'https://web.vip.miui.com',
+    referer: 'https://web.vip.miui.com/',
+    'x-requested-with': 'com.xiaomi.vipaccount',
+  };
+  // 风控绕过尝试：把账号会话 Cookie 一并带给 verify 服务。真实 App/WebView 会带
+  // .xiaomi.com 的 passToken/cUserId；若服务端信任该会话，/captcha/v2/data 会直接
+  // 返回 token 而不是极验 URL。失败时仍走原来的极验打码，不改变兜底流程。
+  if (account && (!ctx.env || ctx.env.CHECKIN_VERIFY_COOKIE !== '0')) {
+    const cookie = cookieHeader({ userId: account.userId, passToken: account.passToken, ...(account.cookies || {}) });
+    if (cookie) verifyHeaders.cookie = cookie;
+  }
   const response = await fetchWithTimeout(ctx, `https://verify.sec.xiaomi.com/captcha/v2/data?${params}`, {
     method: 'POST',
-    headers: {
-      'user-agent': CAPTCHA_UA,
-      'content-type': 'application/x-www-form-urlencoded',
-      origin: 'https://web.vip.miui.com',
-      referer: 'https://web.vip.miui.com/',
-      'x-requested-with': 'com.xiaomi.vipaccount',
-    },
+    headers: verifyHeaders,
     body: body.toString(),
   });
   const data = parseXiaomiJson(await response.text());
@@ -529,7 +538,7 @@ async function postTaskForm(ctx, account, path, pathname, fields, { includePh = 
 
 /** 每日签到。返回 {growth, message}。 */
 export async function doCheckin(ctx, account) {
-  const token = await fetchCheckinToken(ctx);
+  const token = await fetchCheckinToken(ctx, account);
   return postTaskForm(ctx, account, '/mtop/planet/vip/user/checkinV2', '/mio/checkIn', { token }, { includePh: true });
 }
 
