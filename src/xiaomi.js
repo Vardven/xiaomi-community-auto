@@ -7,7 +7,9 @@
 // 社区任务接口未登录返回 401，接口仍在线。小米随时可能调整接口/风控，
 // 失败原因会原样进执行日志，不要把「接口变了」误判成账号问题。
 
-import { solveGeetest, solveRecaptchaEnterprise } from './captcha.js';
+import {
+  captchaConfig, isSelfHostedCaptcha, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
+} from './captcha.js';
 import {
   AppError, bytesToBase64, cookieHeader, parseSetCookies, parseXiaomiJson, randomString, sleep,
 } from './util.js';
@@ -418,6 +420,25 @@ export function buildVerifyPayload(nowMs, uid = '') {
 }
 
 export async function fetchCheckinToken(ctx, account = null) {
+  // 自建求解服务：Worker/服务器出口若在境外，小米会按出口 IP 返回 t=4 reCAPTCHA
+  // （极验点选解不出来），因此交给自建服务经中国大陆出口走完整验证页并直接换回 token。
+  if (isSelfHostedCaptcha(captchaConfig(ctx))) {
+    try {
+      return await solveXiaomiCheckinToken(ctx, {
+        k: '3dc42a135a8d45118034d1ab68213073',
+        locale: 'zh_CN',
+      });
+    } catch (err) {
+      const wrapped = new AppError(
+        'UPSTREAM',
+        `获取签到校验 token 失败：${String((err && err.message) || err)}`,
+        502,
+      );
+      wrapped.captcha = true;
+      wrapped.captchaStage = 'solve';
+      throw wrapped;
+    }
+  }
   const key = randomString(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890!@#$%^&*()-=_+~`{}[]|:<>?/.');
   const uid = account ? String((account.cookies && account.cookies.cUserId) || account.cUserId || account.userId || '') : '';
   const payload = buildVerifyPayload(ctx.now(), uid);

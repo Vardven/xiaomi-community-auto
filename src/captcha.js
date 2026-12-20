@@ -2,14 +2,21 @@
 // - 2captcha：2Captcha 新版 createTask / getTaskResult API
 //   · GeeTest v3（含 t=7 图标点选）：GeeTestTaskProxyless
 //   · reCAPTCHA v2 Enterprise（t=4/5）：RecaptchaV2EnterpriseTaskProxyless
-// - selfhosted：自建极验求解服务（POST {CAPTCHA_API_BASE}/solve，header X-Auth-Token）
-//   请求体 {gt, challenge, pageUrl, userAgent}，返回 {success, challenge, validate, seccode}。
+// - selfhosted：自建求解服务（POST {CAPTCHA_API_BASE}/solve，header X-Auth-Token）
+//   请求体 {gt, challenge, pageUrl, userAgent}，返回 {success, challenge, validate, seccode}；
+//   另有 POST {CAPTCHA_API_BASE}/xiaomi/checkin-token {k, locale, timeoutMs}，
+//   由自建服务经中国大陆出口走完小米验证页并直接换回签到 token
+//   （Cloudflare Worker 出口在境外时小米会返回 t=4 reCAPTCHA，极验求解器无法直接处理）。
 // 流程：提交任务 -> 轮询结果 -> 等待 2~3 秒模拟人工操作间隔。
 
 import { AppError, sleep } from './util.js';
 
 // 自建打码服务的 provider 别名
 const SELF_HOSTED_PROVIDERS = new Set(['selfhosted', 'self-hosted', 'solver', 'local', 'custom']);
+
+export function isSelfHostedCaptcha(config) {
+  return !!config && SELF_HOSTED_PROVIDERS.has(config.provider);
+}
 
 const DEFAULTS = {
   apiBase: 'https://2captcha.com',
@@ -262,4 +269,37 @@ export async function solveRecaptchaEnterprise(ctx, {
   } catch (err) {
     throw wrapSolveError(err, pageUrl, 'reCAPTCHA');
   }
+}
+
+const XIAOMI_CHECKIN_K = '3dc42a135a8d45118034d1ab68213073';
+
+/**
+ * 通过自建求解服务完成小米签到人机校验并换回签到 token。
+ * 自建服务经中国大陆代理走真实验证页（极验图标点选）后提交小米 verify；
+ * 用于 Cloudflare Worker 等境外出口（境外出口直接请求小米会 100% 落到 t=4 reCAPTCHA）。
+ * 返回签到 token 字符串。
+ */
+export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}) {
+  const config = captchaConfig(ctx);
+  if (!SELF_HOSTED_PROVIDERS.has(config.provider)) {
+    throw new Error(`小米签到中继仅支持自建求解服务（当前：${config.provider}）`);
+  }
+  if (!config.apiKey) {
+    throw new Error('未配置 CAPTCHA_API_KEY（自建求解服务的访问令牌）');
+  }
+  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 90000));
+  // 给自建服务留 8 秒余量，保证它在客户端超时前返回失败明细。
+  const serverMs = Math.max(15000, Math.min(90000, totalMs - 8000));
+  const { status, data } = await fetchJson(ctx, `${config.apiBase}/xiaomi/checkin-token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-auth-token': config.apiKey },
+    body: JSON.stringify({ k: k || XIAOMI_CHECKIN_K, locale: locale || 'zh_CN', timeoutMs: serverMs }),
+  }, totalMs);
+  const token = String((data && (data.token || (data.data && data.data.token))) || '').trim();
+  if (data && data.success && token) return token;
+  const tried = Array.isArray(data && data.tried)
+    ? `（${data.tried.map((item) => `${item.proxy || '?'}: ${item.error || '失败'}`).join('；')}）`
+    : '';
+  const reason = (data && data.error) || `HTTP ${status}`;
+  throw new Error(`自建签到求解服务失败：${reason}${tried}`);
 }

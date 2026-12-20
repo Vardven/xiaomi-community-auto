@@ -14,8 +14,8 @@
 | --- | --- |
 | 📷 **扫码添加账号** | 面板点「扫码添加账号」，用小米手机扫码确认即可；可添加多个（上限 20），同一账号重复扫码只更新凭据不重复添加 |
 | ⏰ **每账号随机时段** | 24 个整点时段可选，每天在所选小时内随机一个分钟执行、账号间互不扎堆，不定点打卡更像真人 |
-| ✅ **每日任务** | 每日签到（触发极验 / reCAPTCHA 时调用 2Captcha 打码，识别完成后随机等待 2~3 秒再提交验证）、微信小程序签到（额外成长值）、浏览帖子超过 10 秒（真实取帖、打开详情、停留 12~15 秒再上报）、拔萝卜领金币 |
-| 🧩 **人机验证打码** | 每日签到触发人机验证时，按验证页类型自动选择 2Captcha GeeTest（t=7 图标点选等，提交 `gt`/`challenge`）或 reCAPTCHA Enterprise（t=4/5，提交 sitekey），拿到结果后延迟 2~3 秒再提交；未配置 `CAPTCHA_API_KEY` 时明确报错，不伪造通过；也支持 `CAPTCHA_PROVIDER=selfhosted` 接自建极验求解服务 |
+| ✅ **每日任务** | 每日签到（触发极验 / reCAPTCHA 时调用 2Captcha 或自建求解服务打码，识别完成后随机等待 2~3 秒再提交验证）、微信小程序签到（额外成长值）、浏览帖子超过 10 秒（真实取帖、打开详情、停留 12~15 秒再上报）、拔萝卜领金币 |
+| 🧩 **人机验证打码** | 每日签到触发人机验证时，按验证页类型自动选择 2Captcha GeeTest（t=7 图标点选等，提交 `gt`/`challenge`）或 reCAPTCHA Enterprise（t=4/5，提交 sitekey），拿到结果后延迟 2~3 秒再提交；也支持 `CAPTCHA_PROVIDER=selfhosted` 接自建求解服务（`/solve` 极验打码 + `/xiaomi/checkin-token` 中国大陆出口中继换签到 token，解决 Cloudflare Worker 境外出口 100% 触发 reCAPTCHA 的问题）；未配置 `CAPTCHA_API_KEY` 时明确报错，不伪造通过 |
 | 🔁 **失败自动重试** | Cron 每 5 分钟轮询，到点后 60 分钟窗口内执行；失败重试（每天最多 4 次自动尝试、间隔 ≥10 分钟），全部完成当天不再重复 |
 | 📊 **状态与日志** | 卡片显示成长值、今日完成状态、上次执行明细；执行记录保留最近 30 次，可展开看逐任务结果 |
 | 🔐 **凭据保护** | 面板管理员密码（PBKDF2 哈希）+ 登录失败退避；设置 `DATA_KEY` 后小米凭据以 AES-256-GCM 加密存 KV |
@@ -70,11 +70,11 @@ npm run deploy
 3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
 4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
 5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。
-6. **可选：自建打码（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建极验求解服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务实现 `POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`。小米签到触发的是极验「按顺序点选图标」题型（GeeTest v3 click），服务端需支持该题型（如 `bili_ticket_gt_python` 的 `ClickPy`）。默认 `CAPTCHA_PROVIDER=2captcha`。
+6. **可选：自建求解（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务提供两个接口：①`POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`，用于极验打码；②`POST /xiaomi/checkin-token`，请求体 `{k, locale, timeoutMs}`，由服务经中国大陆出口走完小米验证页并直接返回 `{success, token}`。`selfhosted` 模式下每日签到会直接调 ② 换签到 token——因为 Cloudflare Worker 等境外出口请求小米时，小米会按出口 IP 下发 `t=4` reCAPTCHA Enterprise（极验点选解不出来）；自建服务从中国大陆出口拿到的是 `t=7` 极验点选。默认 `CAPTCHA_PROVIDER=2captcha`。
 
 ## ⚠️ 必须知道的限制
 
-- **每日签到与人机验证打码**：小米社区每日签到接口要求行为校验 token，实测会触发极验图标点选（验证页 `t=7`，GeeTest v3），部分场景会返回 `t=4/5` 的 reCAPTCHA Enterprise。项目按验证页类型自动分流：GeeTest 用 2Captcha `GeeTestTaskProxyless`，reCAPTCHA Enterprise 用 `RecaptchaV2EnterpriseTaskProxyless`，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。打码会产生第三方费用，识别成功率和耗时取决于 2Captcha；若设 `CAPTCHA_PROVIDER=selfhosted`，GeeTest 会改走自建 `/solve` 服务（reCAPTCHA 仍走 2Captcha）。如遇风控升级或持续失败，可关闭卡片上的「每日签到」开关，只保留其他任务。
+- **每日签到与人机验证打码**：小米社区每日签到接口要求行为校验 token，验证类型由小米按请求出口 IP 决定：中国大陆出口触发极验图标点选（验证页 `t=7`，GeeTest v3），境外出口（如 Cloudflare Worker）会 100% 返回 `t=4` reCAPTCHA Enterprise。2Captcha 模式下按 `t` 自动分流：GeeTest 用 `GeeTestTaskProxyless`，reCAPTCHA Enterprise 用 `RecaptchaV2EnterpriseTaskProxyless`，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。`CAPTCHA_PROVIDER=selfhosted` 模式不再直连小米验证，而是调自建服务 `/xiaomi/checkin-token` 由服务端经中国大陆出口完成极验并直接换回 token（`/solve` 极验打码接口保留）。打码会产生第三方费用或依赖自建服务的代理可用性；如遇风控升级或持续失败，可关闭卡片上的「每日签到」开关，只保留其他任务。
 - **不要频繁重试**：每日签到按随机时段执行，失败后遵循 60 分钟窗口和重试间隔；不建议手动连续点「立即执行」刷验证码，容易触发更高风控。
 - **出口 IP 风控**：部署在哪就走哪的 IP。家宽 IP（NAS 版）最稳；Cloudflare/服务器机房 IP 更容易被小米限流或校验。扫码失败可稍后重试，或用手动导入；任务失败原因会原样写进日志。
 - **passToken 等同账号凭据**：它存在你自己的 KV 里（设了 `DATA_KEY` 则加密）。不要把面板域名 + 管理员密码发给别人，不要把 KV 导出文件发到公开场合。passToken 失效时重新扫码即可，程序也会在 SSO 跳转时自动同步小米滚动续期的新 passToken。
@@ -106,15 +106,16 @@ npm run deploy
 浏览器面板 ──HTTP──▶ Worker ──/api/*──▶ 鉴权(Cookie) ──▶ 业务 ──▶ KV(MI_KV)
                         │                                    └─▶ account.xiaomi.com（扫码长轮询）
                         │                                    └─▶ api.vip.miui.com（社区任务）
-                        │                                    └─▶ verify.sec.xiaomi.com（签到行为校验）
-                        │                                    └─▶ 2captcha.com（极验 / reCAPTCHA 识别）
+                        │                                    ├─▶ verify.sec.xiaomi.com（签到行为校验）
+                        │                                    ├─▶ 2captcha.com（极验 / reCAPTCHA 识别）
+                        │                                    └─▶ 自建求解服务（selfhosted：/solve、/xiaomi/checkin-token）
 Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与手动执行同一条 run 路径
 ```
 
 - 扫码：`account.xiaomi.com/longPolling/loginUrl` 下发二维码 PNG 与长轮询地址，服务端代理图片、长轮询状态，成功后拿到 `userId`/`passToken`，再走社区 App SSO 换 `miui_vip_ph` 会话 Cookie。
-- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现），触发人机校验时按验证页 `t` 分流：`t=4/5` 走 2Captcha reCAPTCHA Enterprise，其余带 `c`/`l` 的走 2Captcha GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
+- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现）。2Captcha 模式按验证页 `t` 分流：`t=4/5` 走 reCAPTCHA Enterprise，其余带 `c`/`l` 的走 GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token。`selfhosted` 模式直接 POST 自建服务 `/xiaomi/checkin-token`，由服务端经中国大陆出口向小米申请挑战（确保拿到 `t=7`）、在无头浏览器里完成极验点选并提交 verify，返回最终签到 token（超时由 `CHECKIN_SOLVER_TIMEOUT_MS` 控制，默认 90000ms）；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
 - 调度：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路，对抗 Cloudflare cron 分钟级漂移；绝大多数轮询只读 1 次 KV。
-- 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验 / reCAPTCHA 打码与 JSONP 验证换 token 全流程均为模拟上游的单测）。
+- 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验 / reCAPTCHA 打码、自建签到中继与 JSONP 验证换 token 全流程均为模拟上游的单测）。
 
 ## 免责声明
 

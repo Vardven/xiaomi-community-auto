@@ -28,6 +28,7 @@ crons = ["*/5 * * * *"]
 PBKDF2_ITERATIONS = "30000"
 # 极验打码平台：2captcha（付费）或 selfhosted（自建求解服务）。
 # 当前部署使用自建服务：CAPTCHA_API_BASE 在 Cloudflare 面板配置，CAPTCHA_API_KEY 填自建服务访问令牌。
+# selfhosted 下每日签到走自建服务 /xiaomi/checkin-token（中国大陆出口完成极验并直接换回 token）。
 # 识别完成后等待 2~3 秒再提交验证，避免太快被风控。
 CAPTCHA_PROVIDER = "selfhosted"
 CAPTCHA_DELAY_MIN_MS = "2000"
@@ -39,3 +40,4 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 #   CAPTCHA_API_KEY  2Captcha API key：每日签到触发极验时自动打码（强烈建议，不填则签到遇到验证会报错）
 # 可选变量（一般不用改）：
 #   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS
+#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 90000ms）
