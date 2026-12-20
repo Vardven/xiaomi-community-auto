@@ -25,6 +25,8 @@ binding = "MI_KV"
 crons = ["*/5 * * * *"]
 
 [vars]
+# 面板「设置」里的中文配置保存在 KV 的 config:settings，运行时优先于本文件/面板变量生效；
+# 只有 SETUP_TOKEN（初始化前用）必须在部署时配置，其余可部署后在面板里填。
 # 免费版单请求 CPU 上限约 10ms，PBKDF2 迭代必须压低，否则登录会 1102。
 PBKDF2_ITERATIONS = "30000"
 # 打码平台默认 2captcha：填 CAPTCHA_API_KEY（2Captcha API Key，Secret）即可。

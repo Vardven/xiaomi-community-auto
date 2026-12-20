@@ -12,8 +12,11 @@
 | ⏰ **每账号随机时段** | 24 个整点可选，每天在所选小时内随机分钟执行，账号间互不扎堆 |
 | ✅ **每日任务** | 每日签到（需要时自动处理人机验证）、小程序签到、浏览帖子超过 10 秒、拔萝卜领金币 |
 | 🧩 **打码求解** | 默认接入 2Captcha；也可配置自建求解服务，支持点选类验证与签到 token 中继 |
+| 🌏 **手动执行本地验证** | 在本地浏览器打开面板点「立即执行 / 立即全部执行」时，`2captcha` 模式会先由浏览器本地网络完成签到验证（取验证数据 + 提交验证，打码仍由 Worker 调 `CAPTCHA_PROVIDER`）；`selfhosted` 模式直接由 Worker 走签到中继；失败自动回退 Worker 流程，定时任务走 Worker 出口 |
 | 🔁 **失败重试** | 定时轮询，到点后 60 分钟窗口内执行；每天最多 4 次自动重试、间隔 ≥10 分钟 |
-| 📊 **状态与日志** | 卡片展示成长值、今日完成状态、上次执行明细；保留最近 30 次执行记录 |
+| 📊 **状态与日志** | 卡片展示成长值、今日完成状态、上次执行明细；保留最近 30 次执行记录，可按「全部 / 仅失败」筛选、按账号名 / 日期 / 结果 / 内容搜索，并单条删除或一键清空 |
+| 🗂 **分类导航** | 左侧「账号概览 / 执行记录 / 设置」分类，点哪个右侧就显示对应功能，窄屏自动变成横向标签 |
+| ⚙️ **中文设置面板** | 验证服务、服务密钥、等待时间、日志条数、凭据加密密钥、管理员密码都能在面板里用中文修改，保存后立即生效，不必记变量名；面板设置优先于部署变量，可一键恢复 |
 | 🔐 **凭据保护** | 管理员密码 PBKDF2 哈希 + 登录失败退避；设置 `DATA_KEY` 后凭据以 AES-256-GCM 加密存储 |
 | 📥 **手动导入备选** | 扫码通道被风控时，可手动填 `userId` + `passToken` 导入 |
 
@@ -58,10 +61,9 @@ DATA_KEY=随机字符串 SETUP_TOKEN=随机字符串 CAPTCHA_API_KEY=你的打�
 1. 打开 [Cloudflare Dashboard → Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → **Create application** → **Import a Git repository**（Git 仓库导入），按提示授权 GitHub 并选中你刚 Fork 的 `xiaomi-community-auto`；
 2. 构建配置保持默认（Build command 留空，Deploy command 为 `npx wrangler deploy`），点 **Save and Deploy**。首次部署会自动创建并绑定 KV（无需手动建），之后你的 Fork 的 `main` 分支每次更新都会自动重新部署；
 3. 部署完成后进入该 Worker → **Settings → Variables and Secrets**，添加以下变量后点 **Deploy** 保存（建议都设为 Secret）：
-   - `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化面板；
-   - `DATA_KEY`（强烈建议）：随机字符串，设置后凭据加密存储。**设置后不要更改**，否则旧凭据无法解密，需要重新扫码；
-   - `CAPTCHA_API_KEY`：用于每日签到触发人机验证时自动打码，不填则每日签到会报错并跳过；
-4. 打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 扫码添加账号。
+   - `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化面板；**只有这一项必须在部署时配置**，初始化完成后不再使用；
+   - 其余参数（`DATA_KEY`、`CAPTCHA_API_KEY`、验证服务方式等）**可以不在这里填**：进入面板后在下方的「设置」里用中文填写即可，保存后立即生效；
+4. 打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 在「设置」里按需配置 → 扫码添加账号。
 
 > **注意**：README 在 Fork 后是原样复制的，下方的「Deploy to Cloudflare」按钮链接仍指向原仓库；而 Cloudflare 这个按钮的机制是把源码**克隆**成一个独立新仓库（不是 Fork），所以 Fork 部署请不要在 Fork 仓库里点这个按钮，按上面的步骤在 Cloudflare 面板导入你自己的仓库即可。仓库的 `wrangler.toml` 没有写死 KV 资源 ID，新账号首次部署会自动创建并绑定专属 KV。
 
@@ -98,7 +100,7 @@ npm run deploy
 
 ## 🧩 可选：自建求解服务
 
-默认 `CAPTCHA_PROVIDER=2captcha`；如果想用自己的求解服务，可在 Cloudflare 面板 Variables and Secrets 里配置（不要写进 `wrangler.toml`）：
+默认 `CAPTCHA_PROVIDER=2captcha`；如果想用自己的求解服务，推荐在面板「设置 → 验证服务」里选「自建求解服务」并填地址与密钥，也可以在 Cloudflare 面板 Variables and Secrets 里配置（不要写进 `wrangler.toml`）：
 
 | 变量 | 填法 |
 | --- | --- |
@@ -112,15 +114,16 @@ npm run deploy
 
 1. **添加账号**：面板「扫码添加账号」→ 可填备注名和每天执行时间 → 用手机端扫码并确认登录；
 2. **设时间**：卡片上修改时间、任务开关、启用状态，改完自动保存、即时生效（北京时间）；
-3. **先手动试一次**：点卡片「立即执行」，确认签到和各任务成功后再交给定时；
+3. **先手动试一次**：点卡片「立即执行」，确认签到和各任务成功后再交给定时。`2captcha` 模式下在本地浏览器打开面板时，手动执行会先尝试用浏览器本地网络完成签到验证（取验证数据并提交验证，打码仍由 Worker 调用 `CAPTCHA_PROVIDER`），失败会自动回退 Worker 流程；`selfhosted` 模式跳过浏览器本地步骤，由 Worker 直接走签到中继；定时任务始终走 Worker 出口；
 4. **看日志**：执行记录展示每次触发方式和逐任务结果，失败原因会明确写出；
-5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。
+5. **配置打码**：在面板「设置 → 验证服务」里填服务密钥即可；也可以在部署时用 `npx wrangler secret put CAPTCHA_API_KEY`（Docker 版改 `docker-compose.yml`）。面板里保存的值优先。
 
 ## 🔑 环境变量说明
 
 <details>
 <summary><code>「 环境变量说明表格 」</code></summary>
 
+- 下表是**部署时**的变量，日常使用不用碰：面板「设置」里的中文配置保存在你自己的存储中，优先于下表同名变量；点「恢复部署时的变量」即可退回下表的值。
 - **Cloudflare Workers**：在 Dashboard → Worker → **Settings → Variables and Secrets** 配置（敏感值建议设为 Secret），也可 `npx wrangler secret put <变量名>`。
 - **Docker / NAS**：在 `docker-compose.yml` 的 `environment` 下配置，或运行 `node server/server.mjs` 时以环境变量传入。
 - `MI_KV`、`ASSETS` 属于**绑定**而非环境变量（见下表），由 Cloudflare 在首次部署时自动创建并绑定，无需手填。
@@ -162,7 +165,7 @@ npm run deploy
 二维码 5 分钟有效，过期重新生成。确认手机上点了「允许登录」。若生成二维码就失败，多半是当前网络环境被风控，稍后再试或手动导入。
 
 **每日签到报“未配置 CAPTCHA_API_KEY”**
-执行 `npx wrangler secret put CAPTCHA_API_KEY`（Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`），填入打码密钥后重试。未配置时只影响每日签到，其他任务照常执行。
+在面板「设置 → 验证服务」里填服务密钥并保存即可；也可执行 `npx wrangler secret put CAPTCHA_API_KEY`（Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`）。未配置时只影响每日签到，其他任务照常执行。
 
 **打码失败 / 验证失败**
 看执行记录里的 `captchaStage`（`solve` 是识别阶段，`verify` 是提交验证阶段）和上游 message。先确认打码平台余额和 Key 正确；若持续失败，可稍后重试或暂时关闭「每日签到」开关。
@@ -172,6 +175,8 @@ npm run deploy
 
 **`selfhosted` 报“自建签到求解服务失败”**
 报错信息里的 `tried` 会列出每次尝试和原因。先确认自建服务 `/health` 正常、`CAPTCHA_API_BASE` 指向它、`CAPTCHA_API_KEY` 与服务端令牌一致。临时可切回 `CAPTCHA_PROVIDER=2captcha` 并配置 2Captcha Key，或关闭每日签到。
+
+`selfhosted` 模式下定时任务与手动执行都走 Worker 出口的签到中继（浏览器本地步骤会直接跳过）；`2captcha` 模式下手动执行会先尝试浏览器本地验证，失败自动回退 Worker 流程。
 
 **到点了没执行**
 确认卡片「启用定时」开着、时间是北京时间；看执行记录和 `npx wrangler tail` 的 `cron_tick` 日志（`dueAccounts` 为 0 说明这一轮没有账号到点）。重试窗口是设定时间后 60 分钟，窗口外不再补跑，可手动执行。
@@ -195,9 +200,9 @@ npm run deploy
 ## 🔧 技术细节
 
 - **架构**：同一套业务代码支持两种运行时——NAS / 服务器版用 Docker + 本地文件存储；Cloudflare 版用单 Worker + 1 个 KV + Cron 轮询，零构建。
-- **任务流程**：每日签到先取行为校验 token，触发人机验证时按验证页类型自动分流（2Captcha 或自建服务），拿到结果后随机等待 2~3 秒再提交；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报。
+- **任务流程**：每日签到先取行为校验 token，触发人机验证时按验证页类型自动分流（2Captcha 或自建服务），拿到结果后随机等待 2~3 秒再提交；`2captcha` 模式下手动执行会由面板通过 `/api/accounts/:id/checkin/prepare` 取浏览器可直接 POST 的请求体，在浏览器本地网络完成 `/captcha/v2/data`，再经 `/checkin/solve` 打码、浏览器 JSONP 提交验证，把 token 传给 `/run` 或 `/run-all`，Worker 不再重复请求验证；`selfhosted` 模式下 prepare 返回 `relay`，跳过浏览器本地步骤，直接由 Worker 走签到中继。本地验证失败会自动回退 Worker 流程。浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报。
 - **调度**：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路；绝大多数轮询只读 1 次 KV。
-- **测试**：`npm test`（调度、加密存储、任务编排、扫码添加、打码与验证换 token 全流程均为模拟上游的单测）。
+- **测试**：`npm test`（调度、加密存储、任务编排、扫码添加、打码与验证换 token、手动执行浏览器本地验证 prepare/solve/run 全流程均为模拟上游的单测）。
 
 ## 免责声明
 

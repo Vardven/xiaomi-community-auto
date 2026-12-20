@@ -29,6 +29,95 @@ async function api(path, options = {}) {
   return data.data;
 }
 
+function beijingToday() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+function checkinAlreadyDone(account) {
+  const last = account && account.lastRun;
+  if (!last || last.date !== beijingToday()) return false;
+  return (last.tasks || []).some(
+    (task) => task.key === 'checkin' && (task.result === 'done' || task.result === 'already_done'),
+  );
+}
+
+function jsonpVerify(baseUrl, params) {
+  return new Promise((resolve, reject) => {
+    const callback = `miVerify_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
+    const url = new URL(baseUrl);
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+    }
+    url.searchParams.set('callback', callback);
+    const script = document.createElement('script');
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      try { delete window[callback]; } catch { window[callback] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+    window[callback] = (data) => { cleanup(); resolve(data); };
+    script.onerror = () => { cleanup(); reject(new Error('小米验证接口加载失败')); };
+    timer = setTimeout(() => { cleanup(); reject(new Error('小米验证超时')); }, 30000);
+    script.src = url.toString();
+    document.body.appendChild(script);
+  });
+}
+
+// 手动执行时，用面板所在浏览器（中国大陆 IP）完成 /captcha/v2/data 与 JSONP 验证；
+// 打码仍由 Worker 调 CAPTCHA_PROVIDER。返回的 token 交给 Worker 的 /run 接口。
+async function browserCheckinToken(account) {
+  if (!account) return '';
+  if (account.tasks && account.tasks.checkin === false) return '';
+  if (checkinAlreadyDone(account)) return '';
+  const prep = await api(`/api/accounts/${account.id}/checkin/prepare`, { method: 'POST', body: {} });
+  if (prep.skip || prep.alreadyDone) return '';
+  // selfhosted 模式由服务端中继直接换 token，跳过浏览器本地申请挑战
+  if (prep.relay) return '';
+  const req = prep.request;
+  if (!req || !req.url) throw new Error('面板未返回验证请求');
+  const resp = await fetch(req.url, {
+    method: req.method || 'POST',
+    headers: req.headers,
+    body: req.body,
+    credentials: 'omit',
+  });
+  const json = await resp.json().catch(() => null);
+  if (!resp.ok || !json) throw new Error(`小米验证接口 HTTP ${resp.status}`);
+  const inner = (json.data || json.entity) || {};
+  if (inner.result && inner.token) return String(inner.token);
+  if (!inner.url) throw new Error(json.msg || '小米未返回验证页');
+  const solved = await api(`/api/accounts/${account.id}/checkin/solve`, {
+    method: 'POST',
+    body: { captchaUrl: inner.url, userAgent: navigator.userAgent },
+  });
+  // selfhosted 下服务端直接返回签到 token（走签到中继），无需浏览器再做 JSONP 提交。
+  if (solved && solved.token) return String(solved.token);
+  const result = await jsonpVerify(solved.verifyUrl, solved.params);
+  const verified = (result && (result.data || result.entity)) || {};
+  const token = (verified && verified.token) || (result && result.token) || '';
+  if (!token) throw new Error((result && result.msg) || '小米验证未通过');
+  return String(token);
+}
+
+async function collectBrowserCheckinTokens(list, onProgress) {
+  const tokens = {};
+  for (let i = 0; i < list.length; i += 1) {
+    const account = list[i];
+    if (onProgress) onProgress(`本地验证 ${i + 1}/${list.length}…`);
+    try {
+      const token = await browserCheckinToken(account);
+      if (token) tokens[account.id] = token;
+    } catch (err) {
+      console.warn('本地验证失败，交给 Worker 处理：', err);
+      toast(`${account.name || '账号'} 本地验证失败：${err.message}`);
+    }
+  }
+  return tokens;
+}
+
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
@@ -129,9 +218,21 @@ function renderAccounts() {
     card.querySelector('.run-btn').addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       btn.disabled = true;
-      btn.textContent = '执行中…（浏览任务约 10 秒）';
+      btn.textContent = '本地验证中…';
       try {
-        const data = await api(`/api/accounts/${id}/run`, { method: 'POST' });
+        const account = accounts.find((item) => item.id === id) || { id };
+        let token = '';
+        try {
+          token = await browserCheckinToken(account);
+        } catch (err) {
+          console.warn('本地验证失败，回退 Worker：', err);
+          toast(`本地验证失败，回退 Worker：${err.message}`);
+        }
+        btn.textContent = '执行中…（浏览任务约 10 秒）';
+        const data = await api(`/api/accounts/${id}/run`, {
+          method: 'POST',
+          body: token ? { checkinToken: token } : {},
+        });
         replaceAccount(data.account);
         toast(data.log.entries[0] ? data.log.entries[0].message : '执行完成');
         loadLogs();
@@ -202,35 +303,134 @@ async function loadAccounts() {
   $('dataKeyBanner').hidden = data.dataKeyConfigured;
   const captchaBanner = $('captchaBanner');
   if (captchaBanner) captchaBanner.hidden = data.captchaConfigured;
+  $('navAccountCount').textContent = String(accounts.length);
+  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`;
   renderAccounts();
+}
+
+// ---------- 执行记录：搜索 / 筛选 / 删除 ----------
+const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号' };
+let logsData = [];
+let logQuery = '';
+let logFilter = 'all';
+
+function relativeTime(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.floor(Math.max(0, Date.now() - t) / 60000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+
+function logSearchText(log) {
+  const s = log.summary || {};
+  const status = [];
+  if (Number(s.success) > 0) status.push('成功');
+  if (Number(s.partial) > 0) status.push('部分完成');
+  if (Number(s.failed) > 0) status.push('失败');
+  if (Number(s.skipped) > 0) status.push('跳过');
+  // 覆盖用户看得见的维度：时间、触发方式、结果状态、账号名、任务明细；编号也保留（详情里可见）
+  const parts = [
+    log.id, log.at, beijingText(log.at), log.beijing, log.trigger,
+    TRIGGER_TEXT[log.trigger] || '', ...status,
+  ];
+  for (const entry of log.entries || []) {
+    parts.push(entry.name, entry.message, entry.result);
+    for (const task of entry.tasks || []) parts.push(task.label, task.message, task.result);
+  }
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+
+function isFailedLog(log) {
+  const s = log.summary || {};
+  if (Number(s.failed) > 0 || Number(s.partial) > 0) return true;
+  return (log.entries || []).some((entry) => entry.result === 'failed'
+    || (entry.tasks || []).some((task) => task.result === 'failed'));
+}
+
+function renderLogs() {
+  const list = $('logList');
+  const q = logQuery.trim().toLowerCase();
+  const shown = logsData.filter((log) =>
+    (logFilter !== 'failed' || isFailedLog(log)) && (!q || logSearchText(log).includes(q)));
+  $('logShownCount').textContent = `${shown.length} 条`;
+
+  const total = logsData.length;
+  const okRuns = logsData.filter((log) => !isFailedLog(log)).length;
+  const rate = total ? Math.round(okRuns / total * 100) : 100;
+  const latest = logsData[0];
+  const latestAccounts = latest ? (latest.entries || []).length : 0;
+  $('logsSummary').textContent = total
+    ? `最近 ${total} 次执行 · 成功率 ${rate}% · 最近一次涉及 ${latestAccounts} 个账号`
+    : '暂无执行记录';
+
+  if (!shown.length) {
+    list.innerHTML = `<div class="log-empty muted">${total ? '没有符合条件的执行记录' : '暂无执行记录'}</div>`;
+    return;
+  }
+  list.innerHTML = shown.map((log) => {
+    const s = log.summary || {};
+    const detail = (log.entries || []).map((entry) => {
+      const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
+      return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
+    }).join('\n');
+    const idLine = log.id ? `\n\n记录编号：${log.id}` : '';
+    const failed = isFailedLog(log);
+    const bits = [`成功 ${s.success || 0}/${s.total || 0}`];
+    if (s.partial) bits.push(`部分 ${s.partial}`);
+    if (s.failed) bits.push(`失败 ${s.failed}`);
+    if (s.growth) bits.push(`成长值 +${s.growth}`);
+    return `<div class="log-item" data-log-id="${esc(log.id || '')}">
+      <details>
+        <summary>
+          <span class="log-when"><b>${esc(log.beijing || beijingText(log.at))}</b><small>${esc(relativeTime(log.at))}</small></span>
+          <span class="badge ${failed ? 'badge-bad' : 'badge-ok'}">${esc(TRIGGER_TEXT[log.trigger] || log.trigger || '执行')}</span>
+          <span class="log-result${failed ? ' is-failed' : ''}">${esc(bits.join(' · '))}</span>
+          <span class="log-arrow" aria-hidden="true">›</span>
+        </summary>
+        <div class="detail">${esc(detail + idLine)}</div>
+      </details>
+      <button class="log-del" type="button" data-del-id="${esc(log.id || '')}" title="删除这条记录" aria-label="删除这条记录">×</button>
+    </div>`;
+  }).join('');
 }
 
 async function loadLogs() {
   try {
     const data = await api('/api/logs');
-    if (!data.logs.length) {
-      $('logList').innerHTML = '<div class="log-item muted">暂无执行记录</div>';
-      return;
-    }
-    const triggerText = { cron: '定时', manual: '手动全部', single: '手动单账号' };
-    $('logList').innerHTML = data.logs.map((log) => {
-      const s = log.summary || {};
-      const detail = (log.entries || []).map((entry) => {
-        const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
-        return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
-      }).join('\n');
-      return `<div class="log-item">
-        <details>
-          <summary>${esc(log.beijing)} · ${esc(triggerText[log.trigger] || log.trigger)}
-            · 成功 ${s.success || 0}/${s.total || 0}${s.partial ? ` · 部分 ${s.partial}` : ''}${s.failed ? ` · 失败 ${s.failed}` : ''}
-            ${s.growth ? ` · 成长值 +${s.growth}` : ''}</summary>
-          <div class="detail">${esc(detail)}</div>
-        </details>
-      </div>`;
-    }).join('');
+    logsData = Array.isArray(data.logs) ? data.logs : [];
+    $('navLogCount').textContent = String(logsData.length);
+    renderLogs();
   } catch (err) {
-    $('logList').innerHTML = `<div class="log-item error">${esc(err.message)}</div>`;
+    $('navLogCount').textContent = '0';
+    $('logList').innerHTML = `<div class="log-empty error">${esc(err.message)}</div>`;
   }
+}
+
+async function deleteLog(id) {
+  if (!id) return;
+  try {
+    await api(`/api/logs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    logsData = logsData.filter((log) => String(log.id) !== id);
+    $('navLogCount').textContent = String(logsData.length);
+    renderLogs();
+    toast('已删除该条执行记录');
+  } catch (err) { toast(err.message); }
+}
+
+async function clearLogs() {
+  if (!logsData.length) { toast('没有可清空的记录'); return; }
+  if (!confirm(`确定清空全部 ${logsData.length} 条执行记录吗？此操作不可恢复。`)) return;
+  try {
+    await api('/api/logs', { method: 'DELETE' });
+    logsData = [];
+    $('navLogCount').textContent = '0';
+    renderLogs();
+    toast('执行记录已清空');
+  } catch (err) { toast(err.message); }
 }
 
 // ---------- 扫码 ----------
@@ -263,6 +463,8 @@ async function pollQr(sessionId) {
     } catch (err) {
       $('qrStatus').textContent = err.message;
       qrPolling = false;
+      // 长轮询可能只是前端超时/断线，服务端仍可能在稍后完成添加，稍后补刷一次账号列表
+      setTimeout(() => { loadAccounts().catch(() => {}); }, 1500);
       return;
     }
     if (data.state === 'success') {
@@ -289,7 +491,119 @@ async function pollQr(sessionId) {
 function openModal(id) { $(id).hidden = false; }
 function closeModal(id) {
   $(id).hidden = true;
-  if (id === 'qrModal') qrPolling = false;
+  if (id === 'qrModal') {
+    qrPolling = false;
+    // 关闭扫码框时同步一次账号列表：服务端若在中途才完成添加，也能立刻看到
+    loadAccounts().catch(() => {});
+  }
+}
+
+// ---------- 设置页 ----------
+function sourceLabel(source) {
+  return source === 'panel' ? '面板设置' : source === 'deploy' ? '部署变量' : '默认值';
+}
+
+function syncProviderRow() {
+  $('apiBaseRow').hidden = $('setProvider').value !== 'selfhosted';
+}
+
+async function loadSettings() {
+  try {
+    const data = await api('/api/settings');
+    const v = data.values;
+    $('setProvider').value = v.provider;
+    $('setApiBase').value = v.apiBase || '';
+    $('setDelayMin').value = Math.round(v.delayMinMs / 1000);
+    $('setDelayMax').value = Math.round(v.delayMaxMs / 1000);
+    $('setTimeout').value = Math.round(v.timeoutMs / 1000);
+    $('setLogLimit').value = v.logLimit;
+    $('setApiKey').value = '';
+    $('setDataKey').value = '';
+    $('apiKeyHint').textContent = data.configured.apiKey ? '已设置，留空表示不修改' : '未设置，填写后保存';
+    $('dataKeyHint').textContent = data.configured.dataKey ? '已设置，留空表示不修改' : '未设置，填写后保存';
+    $('captchaSource').textContent = `当前服务方式来自${sourceLabel(data.source.provider)}，密钥来自${sourceLabel(data.source.apiKey)}。`;
+    $('logsSource').textContent = `当前值来自${sourceLabel(data.source.logLimit)}。`;
+    $('resetSettingsBtn').hidden = data.panelSet.length === 0;
+    syncProviderRow();
+  } catch (err) { toast(err.message); }
+}
+
+async function saveSettings(body, message) {
+  await api('/api/settings', { method: 'POST', body });
+  await loadSettings();
+  loadAccounts().catch(() => {}); // 同步顶部提示条（密钥是否已配置）
+  toast(message);
+}
+
+$('setProvider').addEventListener('change', syncProviderRow);
+
+$('captchaForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const body = {
+    provider: $('setProvider').value,
+    apiBase: $('setApiBase').value.trim(),
+    delayMinMs: Number($('setDelayMin').value) * 1000,
+    delayMaxMs: Number($('setDelayMax').value) * 1000,
+    timeoutMs: Number($('setTimeout').value) * 1000,
+  };
+  const apiKey = $('setApiKey').value.trim();
+  if (apiKey) body.apiKey = apiKey;
+  try { await saveSettings(body, '验证设置已保存，立即生效'); }
+  catch (err) { toast(err.message); }
+});
+
+$('logsForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try { await saveSettings({ logLimit: Number($('setLogLimit').value) }, '条数已保存，立即生效'); }
+  catch (err) { toast(err.message); }
+});
+
+$('dataKeyForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const dataKey = $('setDataKey').value.trim();
+  if (!dataKey) { toast('留空表示不修改；如需清空请用「恢复部署时的变量」'); return; }
+  if (!confirm('修改凭据加密密钥会让已加密的账号凭据无法解密，需要重新扫码添加账号。确定继续？')) return;
+  try { await saveSettings({ dataKey }, '密钥已保存，之后保存的凭据会加密'); }
+  catch (err) { toast(err.message); }
+});
+
+$('resetSettingsBtn').addEventListener('click', async () => {
+  if (!confirm('将删除面板里保存的全部设置，恢复为部署时填写的变量/默认值。账号和执行记录不受影响。确定继续？')) return;
+  try {
+    await api('/api/settings', { method: 'DELETE' });
+    await loadSettings();
+    loadAccounts().catch(() => {});
+    toast('已恢复部署时的变量');
+  } catch (err) { toast(err.message); }
+});
+
+// ---------- 左侧分类导航 ----------
+const VIEWS = ['overview', 'logs', 'settings'];
+
+function switchView(view, { updateHash = true } = {}) {
+  const target = VIEWS.includes(view) ? view : 'overview';
+  for (const name of VIEWS) $(`view-${name}`).hidden = name !== target;
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    const active = btn.dataset.view === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-current', active ? 'page' : 'false');
+  });
+  $('runAllBtn').hidden = target !== 'overview';
+  if (target === 'logs') loadLogs();
+  if (target === 'settings') loadSettings();
+  if (updateHash && location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`);
+}
+
+let navReady = false;
+function initNav() {
+  if (!navReady) {
+    navReady = true;
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+    window.addEventListener('hashchange', () => switchView((location.hash || '').replace(/^#/, ''), { updateHash: false }));
+  }
+  switchView((location.hash || '').replace(/^#/, ''), { updateHash: false });
 }
 
 // ---------- 初始化 ----------
@@ -299,13 +613,17 @@ async function init() {
   if (status.authed) {
     $('authView').hidden = true;
     $('mainView').hidden = false;
-    $('runAllBtn').hidden = false;
+    $('sidebar').hidden = false;
     $('logoutBtn').hidden = false;
     await loadAccounts();
     loadLogs();
+    loadSettings();
+    initNav();
     return;
   }
   $('mainView').hidden = true;
+  $('sidebar').hidden = true;
+  $('runAllBtn').hidden = true;
   $('authView').hidden = false;
   if (!status.initialized) {
     $('authTitle').textContent = '首次使用：设置管理员密码';
@@ -350,9 +668,12 @@ $('runAllBtn').addEventListener('click', async (event) => {
   const btn = event.currentTarget;
   if (!accounts.length) { toast('还没有账号，先扫码添加'); return; }
   btn.disabled = true;
-  btn.textContent = '执行中…';
+  btn.textContent = '本地验证中…';
   try {
-    const data = await api('/api/run-all', { method: 'POST' });
+    const targets = accounts.filter((account) => account.enabled !== false);
+    const checkinTokens = await collectBrowserCheckinTokens(targets, (text) => { btn.textContent = text; });
+    btn.textContent = '执行中…';
+    const data = await api('/api/run-all', { method: 'POST', body: { checkinTokens } });
     accounts = data.accounts;
     renderAccounts();
     const s = data.log.summary;
@@ -367,6 +688,24 @@ $('addBtn').addEventListener('click', () => openModal('qrModal'));
 $('importBtn').addEventListener('click', () => openModal('importModal'));
 $('qrStartBtn').addEventListener('click', startQr);
 $('refreshLogsBtn').addEventListener('click', loadLogs);
+$('logSearch').addEventListener('input', (event) => {
+  logQuery = event.target.value;
+  renderLogs();
+});
+$('logFilter').addEventListener('click', (event) => {
+  const btn = event.target.closest('.seg');
+  if (!btn) return;
+  logFilter = btn.dataset.filter === 'failed' ? 'failed' : 'all';
+  $('logFilter').querySelectorAll('.seg').forEach((item) => item.classList.toggle('active', item === btn));
+  renderLogs();
+});
+$('clearLogsBtn').addEventListener('click', clearLogs);
+$('logList').addEventListener('click', (event) => {
+  const btn = event.target.closest('.log-del');
+  if (!btn) return;
+  event.preventDefault();
+  deleteLog(btn.dataset.delId);
+});
 document.querySelectorAll('[data-close]').forEach((btn) => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
 });
@@ -397,6 +736,7 @@ $('importSubmit').addEventListener('click', async () => {
 
 $('passwordForm').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if ($('nextPassword').value !== $('confirmPassword').value) { toast('两次输入的新密码不一致'); return; }
   try {
     await api('/api/password', {
       method: 'POST',
@@ -404,6 +744,7 @@ $('passwordForm').addEventListener('submit', async (event) => {
     });
     $('currentPassword').value = '';
     $('nextPassword').value = '';
+    $('confirmPassword').value = '';
     toast('管理员密码已修改');
   } catch (err) { toast(err.message); }
 });

@@ -10,6 +10,7 @@
 // 加密后存 KV（密钥 = SHA-256(DATA_KEY)），KV 被单独导出也读不出明文。
 // 没设置 DATA_KEY 则明文存（与 cf-workers-wbdaily 存 token 的口径一致），面板会提示。
 
+import { settingsToEnv } from './settings.js';
 import { AppError, base64Url, fromBase64Url } from './util.js';
 
 const KEYS = {
@@ -22,20 +23,31 @@ const KEYS = {
 export const MAX_ACCOUNTS = 20;
 export const MAX_LOGS = 30;
 
-export function createContext(env, fetchImpl = fetch) {
+export function createContext(env, fetchImpl = fetch, panelSettings = null) {
   if (!env || !env.MI_KV) {
     throw new AppError('INTERNAL', 'KV 未绑定：请确认 wrangler.toml 里有 [[kv_namespaces]] binding = "MI_KV"', 500);
   }
+  // 面板设置优先于部署变量：用原型继承原始 env，覆盖值落在自身属性上，
+  // 这样 env 上的绑定/非枚举属性仍可读，业务代码读配置时自然先命中面板设置。
+  const effectiveEnv = panelSettings
+    ? Object.assign(Object.create(env), settingsToEnv(panelSettings))
+    : env;
+  const logLimitRaw = Number(effectiveEnv.MAX_LOGS);
+  const logLimit = Number.isFinite(logLimitRaw) && logLimitRaw >= 5 && logLimitRaw <= 100
+    ? Math.round(logLimitRaw) : MAX_LOGS;
   return {
-    env,
+    env: effectiveEnv,
+    baseEnv: env,
+    panelSettings: panelSettings || {},
     kv: env.MI_KV,
     // 必须包一层再调用：Workers 的全局 fetch 以 ctx.fetch() 方法形式调用会 Illegal invocation
     fetch: (...args) => fetchImpl(...args),
     now: () => Date.now(),
-    dataKey: typeof env.DATA_KEY === 'string' && env.DATA_KEY ? env.DATA_KEY : null,
-    setupToken: typeof env.SETUP_TOKEN === 'string' && env.SETUP_TOKEN ? env.SETUP_TOKEN : null,
-    cookieSecure: env.COOKIE_SECURE !== 'false',
-    pbkdf2Iterations: Number(env.PBKDF2_ITERATIONS) > 0 ? Number(env.PBKDF2_ITERATIONS) : 30000,
+    dataKey: typeof effectiveEnv.DATA_KEY === 'string' && effectiveEnv.DATA_KEY ? effectiveEnv.DATA_KEY : null,
+    setupToken: typeof effectiveEnv.SETUP_TOKEN === 'string' && effectiveEnv.SETUP_TOKEN ? effectiveEnv.SETUP_TOKEN : null,
+    cookieSecure: effectiveEnv.COOKIE_SECURE !== 'false',
+    pbkdf2Iterations: Number(effectiveEnv.PBKDF2_ITERATIONS) > 0 ? Number(effectiveEnv.PBKDF2_ITERATIONS) : 30000,
+    logLimit,
   };
 }
 
@@ -131,7 +143,12 @@ export async function getLogs(ctx) {
 export async function appendLog(ctx, entry) {
   const logs = await getLogs(ctx);
   logs.unshift(entry);
-  await putJson(ctx, KEYS.logs, logs.slice(0, MAX_LOGS));
+  await putJson(ctx, KEYS.logs, logs.slice(0, ctx.logLimit || MAX_LOGS));
+}
+
+/** 面板删除/清空执行记录后写回；只在删除场景使用，不会增加条数。 */
+export async function putLogs(ctx, logs) {
+  await putJson(ctx, KEYS.logs, (Array.isArray(logs) ? logs : []).slice(0, ctx.logLimit || MAX_LOGS));
 }
 
 export async function putQrSession(ctx, id, session) {

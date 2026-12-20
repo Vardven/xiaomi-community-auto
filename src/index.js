@@ -3,8 +3,14 @@
 import { handleApi } from './api.js';
 import { runAccounts } from './run.js';
 import { accountsDueAt } from './schedule.js';
+import { readSettings } from './settings.js';
 import { createContext, getAccounts } from './store.js';
 import { AppError, beijingParts, fail, isoNow } from './util.js';
+
+// 每次请求/cron 先读一次面板设置（KV 一次读），让中文设置页里的值优先于部署变量生效。
+async function contextFor(env) {
+  return createContext(env, fetch, await readSettings(env && env.MI_KV));
+}
 
 function logEvent(level, event, fields = {}) {
   const line = JSON.stringify({ level, event, ...fields });
@@ -33,7 +39,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-        const ctx = createContext(env);
+        const ctx = await contextFor(env);
         return await handleApi(ctx, request, url);
       }
       return await serveAsset(request, env);
@@ -46,7 +52,7 @@ export default {
 
   async scheduled(controller, env) {
     try {
-      const ctx = createContext(env);
+      const ctx = await contextFor(env);
       const nowMs = controller && Number.isFinite(controller.scheduledTime) ? controller.scheduledTime : ctx.now();
       const accounts = await getAccounts(ctx);
       const due = accountsDueAt(accounts, nowMs);
