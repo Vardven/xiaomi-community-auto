@@ -7,6 +7,7 @@
 // 社区任务接口未登录返回 401，接口仍在线。小米随时可能调整接口/风控，
 // 失败原因会原样进执行日志，不要把「接口变了」误判成账号问题。
 
+import { solveGeetest } from './captcha.js';
 import {
   AppError, bytesToBase64, cookieHeader, parseSetCookies, parseXiaomiJson, randomString, sleep,
 } from './util.js';
@@ -306,8 +307,8 @@ export async function fetchProfile(ctx, account) {
 
 // ---- 签到的人机校验 token（verify.sec.xiaomi.com）----
 // 签到接口要求带一个行为校验 token：把环境数据 AES-CBC 加密、随机密钥 RSA 加密后
-// 交给校验服务，正常返回 token；触发人机校验时返回验证页 URL，本项目不做打码，
-// 直接如实报错（日志里写明），等下一轮重试或用户手动在 App 里签。
+// 交给校验服务，正常返回 token；触发极验时返回验证页 URL，解析 gt/challenge 后
+// 调打码平台（2Captcha）过验证，再提交 validate/seccode 换取 token。
 
 const VERIFY_RSA_N = BigInt('0xaf17cd2e4b8043f0581f3933570b6e83ed1a6e661105508449c4b31b12483ac7f157372ea9a28ef3b1f6a36c0171a703ddb44784c8d3921484ab13e343f1445ee27571d6e6af7f9bdc4411eb07ff71870cc76e3af3f43256843b0400cb48f79c421b6018e965902f9c2d837a31ddf85228ba53e5497f4a74abfb1ac544d9be147691af5fa89e3ee82e9c3a084879c8cc61034721a356f9e48aba77c5b17554f907cc0f4ab610cf70a36d1a2e7a2cdb8c83cd18e1f4725ceb17ebdfb8d196fd7f6e81bf10004c1bd1674e6df9c56ad54749f0ddca5817b199835dd089c4bf67012c49de07c9ba00aee3312413ef2b725daf8652db76e937471abd6389b01a9957');
 const VERIFY_RSA_E = 65537n;
@@ -418,12 +419,80 @@ export async function fetchCheckinToken(ctx) {
   const data = parseXiaomiJson(await response.text());
   const inner = (data && (data.data || data.entity)) || {};
   if (inner.result && inner.token) return inner.token;
+
   if (inner.url) {
-    const err = new AppError('UPSTREAM', '签到触发人机校验，本轮无法自动签到（可稍后重试，或在小米社区 App 手动签一次）', 502);
+    const rawCaptchaUrl = String(inner.url).replace(/&amp;/g, '&');
+    let captchaUrl;
+    try {
+      captchaUrl = new URL(rawCaptchaUrl, 'https://verify.sec.xiaomi.com');
+    } catch {
+      const err = new AppError('UPSTREAM', `签到触发人机校验，但验证页 URL 无法解析：${rawCaptchaUrl}`, 502);
+      err.captcha = true;
+      err.captchaUrl = rawCaptchaUrl;
+      throw err;
+    }
+    // 小米验证页把 gt 放在 c、challenge 放在 l、e 是额外校验参数。
+    const gt = captchaUrl.searchParams.get('c') || captchaUrl.searchParams.get('gt') || '';
+    const challenge = captchaUrl.searchParams.get('l') || captchaUrl.searchParams.get('challenge') || '';
+    const e = captchaUrl.searchParams.get('e') || '';
+    if (!gt || !challenge) {
+      const err = new AppError('UPSTREAM', `签到触发人机校验，但验证页缺少 gt/challenge：${rawCaptchaUrl}`, 502);
+      err.captcha = true;
+      err.captchaUrl = rawCaptchaUrl;
+      throw err;
+    }
+
+    let solution;
+    try {
+      solution = await solveGeetest(ctx, { gt, challenge, pageUrl: rawCaptchaUrl, userAgent: CAPTCHA_UA });
+    } catch (err) {
+      err.captcha = true;
+      err.captchaUrl = rawCaptchaUrl;
+      err.captchaStage = err.captchaStage || 'solve';
+      throw err;
+    }
+
+    const verifyParams = new URLSearchParams({ k: '3dc42a135a8d45118034d1ab68213073', locale: 'zh_CN', _t: String(ctx.now()) });
+    const verifyBody = new URLSearchParams({
+      e,
+      challenge: solution.challenge || challenge,
+      seccode: solution.seccode,
+    });
+    let verifyResponse;
+    try {
+      verifyResponse = await fetchWithTimeout(ctx, `https://verify.sec.xiaomi.com/captcha/v2/gt/dk/verify?${verifyParams}`, {
+        method: 'POST',
+        headers: {
+          'user-agent': CAPTCHA_UA,
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: 'https://web.vip.miui.com',
+          referer: 'https://web.vip.miui.com/',
+          'x-requested-with': 'com.xiaomi.vipaccount',
+        },
+        body: verifyBody.toString(),
+      });
+    } catch (err) {
+      const wrapped = new AppError('UPSTREAM', `提交极验结果失败：${String((err && err.message) || err)}`, 502);
+      wrapped.captcha = true;
+      wrapped.captchaUrl = rawCaptchaUrl;
+      wrapped.captchaStage = 'verify';
+      throw wrapped;
+    }
+    const verifyData = parseXiaomiJson(await verifyResponse.text());
+    const verifyInner = (verifyData && (verifyData.data || verifyData.entity)) || {};
+    const token = (verifyInner && verifyInner.token) || (verifyData && verifyData.token) || '';
+    if (token) return token;
+    const err = new AppError(
+      'UPSTREAM',
+      `签到人机校验未通过：${apiMessage(verifyData, `HTTP ${verifyResponse.status}`)}`,
+      502,
+    );
     err.captcha = true;
-    err.captchaUrl = inner.url;
+    err.captchaUrl = rawCaptchaUrl;
+    err.captchaStage = 'verify';
     throw err;
   }
+
   throw new AppError('UPSTREAM', `获取签到校验 token 失败：${apiMessage(data, `HTTP ${response.status}`)}`, 502);
 }
 
@@ -644,6 +713,12 @@ export async function doCarrotPull(ctx, account) {
 
 export const TASK_DEFS = [
   {
+    key: 'checkin',
+    label: '每日签到',
+    match: (name) => name.includes('签到') && !name.includes('小程序'),
+    run: (ctx, account) => doCheckin(ctx, account),
+  },
+  {
     key: 'wxCheckin',
     label: '小程序签到',
     // 每日任务列表里一般没有这一项，match 只用于列表里出现时识别已完成
@@ -655,7 +730,7 @@ export const TASK_DEFS = [
     label: '浏览帖子超过10秒',
     match: (name) => name.includes('浏览帖子'),
     run: (ctx, account, options) => doBrowsePost(ctx, account, options && options.browseWaitMs),
-  },,
+  },
   {
     key: 'carrot',
     label: '拔萝卜',

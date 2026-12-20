@@ -10,6 +10,11 @@ services:
       DATA_KEY: "change-me-to-a-random-string"
       # 首次初始化面板的部署令牌，防止他人抢先设置管理员密码
       SETUP_TOKEN: "change-me-too"
+      # 极验打码：2Captcha API key（不填则签到遇到人机验证会报错）
+      CAPTCHA_API_KEY: "your-2captcha-api-key"
+      # 识别完成后等待 2~3 秒再提交验证
+      CAPTCHA_DELAY_MIN_MS: "2000"
+      CAPTCHA_DELAY_MAX_MS: "3000"
       # 局域网 http 访问保持 false；套了 https 反向代理后改 true
       COOKIE_SECURE: "false"
     volumes:

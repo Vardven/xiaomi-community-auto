@@ -7,7 +7,8 @@ import { runAccounts } from '../src/run.js';
 import { accountsDueAt } from '../src/schedule.js';
 import { createContext, getAccounts, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, fail, parseTime } from '../src/util.js';
-import { buildVerifyPayload, rsaPkcs1Encrypt } from '../src/xiaomi.js';
+import { buildVerifyPayload, fetchCheckinToken, rsaPkcs1Encrypt } from '../src/xiaomi.js';
+import { captchaConfig, solveGeetest } from '../src/captcha.js';
 
 function memKv() {
   const map = new Map();
@@ -146,7 +147,7 @@ function mockXiaomiFetch(state) {
   };
 }
 
-test('单账号执行：浏览+拔萝卜全部完成并写回', async () => {
+test('单账号执行：每日签到+浏览+拔萝卜全部完成并写回', async () => {
   const kv = memKv();
   const state = { calls: [], checkinDone: false, browseDone: false };
   const ctx = createContext({ MI_KV: kv }, mockXiaomiFetch(state));
@@ -157,7 +158,7 @@ test('单账号执行：浏览+拔萝卜全部完成并写回', async () => {
   }]);
   const log = await runAccounts(ctx, { trigger: 'single', accountIds: ['acc_1'], options: { browseWaitMs: 0 } });
   assert.equal(log.summary.success, 1);
-  assert.equal(log.summary.growth, 1);
+  assert.equal(log.summary.growth, 6);
   const [account] = await getAccounts(ctx);
   assert.equal(account.lastRun.result, 'success');
   assert.equal(account.profile.point, 999);
@@ -278,4 +279,174 @@ test('面板 API：初始化 -> 登录 -> 扫码添加账号（模拟小米）',
   const id = res.data.data.accounts[0].id;
   res = await call('PATCH', `/api/accounts/${id}`, { time: '07:15' }, cookie);
   assert.equal(res.data.data.account.time, '07:15');
+});
+
+test('极验打码：默认延迟 2~3 秒', () => {
+  const config = captchaConfig({ env: {} });
+  assert.equal(config.provider, '2captcha');
+  assert.equal(config.delayMinMs, 2000);
+  assert.equal(config.delayMaxMs, 3000);
+});
+
+test('极验打码：2Captcha 提交、轮询并解析 validate/seccode', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u === 'https://2captcha.example/in.php') {
+      const body = new URLSearchParams(String(init.body || ''));
+      assert.equal(body.get('method'), 'geetest');
+      assert.equal(body.get('gt'), 'gt-1');
+      assert.equal(body.get('challenge'), 'ch-1');
+      assert.equal(body.get('pageurl'), 'https://verify.sec.xiaomi.com/page?c=gt-1&l=ch-1');
+      assert.equal(body.get('userAgent'), 'UA-TEST');
+      assert.equal(body.get('api_server'), 'api.geetest.com');
+      return jsonResponse({ status: 1, request: 'task-1' });
+    }
+    if (u.startsWith('https://2captcha.example/res.php')) {
+      const params = new URL(u).searchParams;
+      assert.equal(params.get('action'), 'get');
+      assert.equal(params.get('id'), 'task-1');
+      return jsonResponse({
+        status: 1,
+        request: JSON.stringify({ geetest_validate: 'val-1', geetest_seccode: 'val-1|jordan' }),
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_API_KEY: 'key-1',
+    CAPTCHA_API_BASE: 'https://2captcha.example',
+    CAPTCHA_POLL_INTERVAL_MS: '100',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  const solution = await solveGeetest(ctx, {
+    gt: 'gt-1',
+    challenge: 'ch-1',
+    pageUrl: 'https://verify.sec.xiaomi.com/page?c=gt-1&l=ch-1',
+    userAgent: 'UA-TEST',
+  });
+  assert.deepEqual(solution, { challenge: 'ch-1', validate: 'val-1', seccode: 'val-1|jordan' });
+  assert.equal(calls.length, 2);
+});
+
+test('签到 token：触发极验 -> 2Captcha -> verify 换 token', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.includes('/captcha/v2/data')) {
+      return jsonResponse({
+        code: 0,
+        data: {
+          result: false,
+          url: 'https://verify.sec.xiaomi.com/captcha/v2/page?c=gt-2&l=ch-2&e=enc-2',
+        },
+      });
+    }
+    if (u === 'https://2captcha.example/in.php') return jsonResponse({ status: 1, request: 'task-2' });
+    if (u.startsWith('https://2captcha.example/res.php')) {
+      return jsonResponse({
+        status: 1,
+        request: JSON.stringify({ geetest_validate: 'val-2', geetest_seccode: 'val-2|jordan' }),
+      });
+    }
+    if (u.includes('/captcha/v2/gt/dk/verify')) {
+      const body = new URLSearchParams(String(init.body || ''));
+      assert.equal(body.get('e'), 'enc-2');
+      assert.equal(body.get('challenge'), 'ch-2');
+      assert.equal(body.get('seccode'), 'val-2|jordan');
+      return jsonResponse({ code: 0, data: { token: 'final-token-2' } });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_API_KEY: 'key-2',
+    CAPTCHA_API_BASE: 'https://2captcha.example',
+    CAPTCHA_POLL_INTERVAL_MS: '100',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  const token = await fetchCheckinToken(ctx);
+  assert.equal(token, 'final-token-2');
+  assert.ok(calls.some((u) => u.includes('/captcha/v2/data')));
+  assert.ok(calls.some((u) => u.includes('/gt/dk/verify')));
+});
+
+test('每日签到：启用 checkin 后自动过极验并上报 token', async () => {
+  const state = { calls: [], checkinDone: false };
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    state.calls.push(u);
+    if (u.includes('getCheckinPageCakeList')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        data: [{
+          head: { title: '每日任务' },
+          data: [{ title: '每日签到', desc: '签到奖励随机', showType: state.checkinDone ? 0 : 1 }],
+        }],
+      });
+    }
+    if (u.includes('/captcha/v2/data')) {
+      return jsonResponse({
+        code: 0,
+        data: {
+          result: false,
+          url: 'https://verify.sec.xiaomi.com/captcha/v2/page?c=gt-3&l=ch-3&e=enc-3',
+        },
+      });
+    }
+    if (u === 'https://2captcha.example/in.php') return jsonResponse({ status: 1, request: 'task-3' });
+    if (u.startsWith('https://2captcha.example/res.php')) {
+      return jsonResponse({
+        status: 1,
+        request: JSON.stringify({ geetest_validate: 'val-3', geetest_seccode: 'val-3|jordan' }),
+      });
+    }
+    if (u.includes('/captcha/v2/gt/dk/verify')) {
+      return jsonResponse({ code: 0, data: { token: 'final-token-3' } });
+    }
+    if (u.includes('checkinV2')) {
+      assert.equal(init.body.get('token'), 'final-token-3');
+      state.checkinDone = true;
+      return jsonResponse({ status: 200, message: 'success', entity: { score: 5 } });
+    }
+    if (u.includes('mineInfo')) {
+      return jsonResponse({
+        status: 200,
+        message: 'success',
+        entity: { userInfo: { userId: '12345', miNikeName: '测试', vipInfo: { growPointInfo: { points: 100 } } } },
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_API_KEY: 'key-3',
+    CAPTCHA_API_BASE: 'https://2captcha.example',
+    CAPTCHA_POLL_INTERVAL_MS: '100',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  await putAccounts(ctx, [{
+    id: 'acc_3',
+    name: '测试',
+    userId: '12345',
+    passToken: 'pt',
+    passTokenRefreshedAt: new Date().toISOString(),
+    cookies: { miui_vip_ph: 'ph' },
+    enabled: true,
+    hour: 8,
+    minute: 0,
+    tasks: { checkin: true, wxCheckin: false, browsePost: false, carrot: false },
+  }]);
+  const log = await runAccounts(ctx, { trigger: 'single', accountIds: ['acc_3'] });
+  assert.equal(log.entries[0].result, 'success');
+  assert.equal(log.entries[0].growth, 5);
+  assert.equal(log.entries[0].tasks[0].key, 'checkin');
+  assert.equal(log.entries[0].tasks[0].result, 'done');
 });
