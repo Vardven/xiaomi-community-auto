@@ -37,6 +37,7 @@ function sanitizeAccount(account, today) {
     time: timeText(Number.isInteger(account.hour) ? account.hour : 8, Number.isInteger(account.minute) ? account.minute : 0),
     windowHour: Number.isInteger(account.hour) ? account.hour : 8,
     tasks: {
+      checkin: !account.tasks || account.tasks.checkin !== false,
       wxCheckin: Boolean(account.tasks && account.tasks.wxCheckin),
       browsePost: !account.tasks || account.tasks.browsePost !== false,
       carrot: !account.tasks || account.tasks.carrot !== false,
@@ -59,10 +60,12 @@ function applySettings(account, body) {
   const time = parseTime(body.time ?? (body.hour !== undefined ? { hour: body.hour, minute: body.minute ?? account.minute ?? 0 } : null));
   if (time) { account.hour = time.hour; account.minute = time.minute; }
   if (body.tasks && typeof body.tasks === 'object') {
+    const prev = account.tasks || {};
     account.tasks = {
-      wxCheckin: Boolean(body.tasks.wxCheckin),
-      browsePost: body.tasks.browsePost !== false,
-      carrot: body.tasks.carrot !== false,
+      checkin: body.tasks.checkin === undefined ? prev.checkin !== false : Boolean(body.tasks.checkin),
+      wxCheckin: body.tasks.wxCheckin === undefined ? Boolean(prev.wxCheckin) : Boolean(body.tasks.wxCheckin),
+      browsePost: body.tasks.browsePost === undefined ? prev.browsePost !== false : body.tasks.browsePost !== false,
+      carrot: body.tasks.carrot === undefined ? prev.carrot !== false : body.tasks.carrot !== false,
     };
   }
 }
@@ -95,7 +98,7 @@ async function upsertXiaomiAccount(ctx, { userId, passToken, settings }) {
       enabled: true,
       hour: time.hour,
       minute: time.minute,
-      tasks: { wxCheckin: false, browsePost: true, carrot: true },
+      tasks: { checkin: true, wxCheckin: false, browsePost: true, carrot: true },
       oaid: randomString(16, '0123456789abcdefghijklmnopqrstuvwxyz'),
       device: 'dada',
       deviceModel: 'Xiaomi 15',
@@ -137,6 +140,8 @@ export async function handleApi(ctx, request, url) {
       authed: auth ? await isAuthed(request, auth, ctx.now()) : false,
       setupTokenRequired: Boolean(ctx.setupToken),
       dataKeyConfigured: Boolean(ctx.dataKey),
+      captchaConfigured: Boolean(ctx.env && ctx.env.CAPTCHA_API_KEY),
+      captchaProvider: (ctx.env && ctx.env.CAPTCHA_PROVIDER) || '2captcha',
       beijing: beijingParts(ctx.now()).text,
     });
   }
@@ -200,6 +205,7 @@ export async function handleApi(ctx, request, url) {
       accounts: accounts.map((account) => sanitizeAccount(account, today)),
       beijing: beijingParts(ctx.now()).text,
       dataKeyConfigured: Boolean(ctx.dataKey),
+      captchaConfigured: Boolean(ctx.env && ctx.env.CAPTCHA_API_KEY),
       maxAccounts: MAX_ACCOUNTS,
     });
   }

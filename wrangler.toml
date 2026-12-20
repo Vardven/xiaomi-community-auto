@@ -26,7 +26,14 @@ crons = ["*/5 * * * *"]
 [vars]
 # 免费版单请求 CPU 上限约 10ms，PBKDF2 迭代必须压低，否则登录会 1102。
 PBKDF2_ITERATIONS = "30000"
+# 极验打码平台（目前支持 2captcha）。识别完成后等待 2~3 秒再提交验证，避免太快被风控。
+CAPTCHA_PROVIDER = "2captcha"
+CAPTCHA_DELAY_MIN_MS = "2000"
+CAPTCHA_DELAY_MAX_MS = "3000"
 
 # 可选 Secrets（Dashboard -> Worker -> Settings -> Variables and Secrets，或 wrangler secret put）：
-#   SETUP_TOKEN  首次初始化面板的部署令牌，防止他人抢先设置管理员密码（强烈建议）
-#   DATA_KEY     凭据加密密钥：设置后小米 passToken / 社区 Cookie 以 AES-256-GCM 存 KV（强烈建议）
+#   SETUP_TOKEN      首次初始化面板的部署令牌，防止他人抢先设置管理员密码（强烈建议）
+#   DATA_KEY         凭据加密密钥：设置后小米 passToken / 社区 Cookie 以 AES-256-GCM 存 KV（强烈建议）
+#   CAPTCHA_API_KEY  2Captcha API key：每日签到触发极验时自动打码（强烈建议，不填则签到遇到验证会报错）
+# 可选变量（一般不用改）：
+#   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS

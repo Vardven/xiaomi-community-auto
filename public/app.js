@@ -85,6 +85,7 @@ function renderAccounts() {
           <select class="window-input">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === account.windowHour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 内随机</option>`).join('')}</select>
         </label>
         <div class="switch-row">
+          <label><input type="checkbox" class="task-checkin" ${account.tasks.checkin ? 'checked' : ''}> 每日签到</label>
           <label><input type="checkbox" class="task-wx" ${account.tasks.wxCheckin ? 'checked' : ''}> 小程序签到</label>
           <label><input type="checkbox" class="task-browse" ${account.tasks.browsePost ? 'checked' : ''}> 浏览帖子</label>
           <label><input type="checkbox" class="task-carrot" ${account.tasks.carrot ? 'checked' : ''}> 拔萝卜</label>
@@ -112,7 +113,8 @@ function renderAccounts() {
             windowHour: Number(card.querySelector('.window-input').value),
             enabled: card.querySelector('.enabled-input').checked,
             tasks: {
-                wxCheckin: card.querySelector('.task-wx').checked,
+              checkin: card.querySelector('.task-checkin').checked,
+              wxCheckin: card.querySelector('.task-wx').checked,
               browsePost: card.querySelector('.task-browse').checked,
               carrot: card.querySelector('.task-carrot').checked,
             },
@@ -198,6 +200,8 @@ async function loadAccounts() {
   accounts = data.accounts;
   $('beijingClock').textContent = `北京时间 ${data.beijing}`;
   $('dataKeyBanner').hidden = data.dataKeyConfigured;
+  const captchaBanner = $('captchaBanner');
+  if (captchaBanner) captchaBanner.hidden = data.captchaConfigured;
   renderAccounts();
 }
 
