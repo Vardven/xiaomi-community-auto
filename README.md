@@ -68,7 +68,7 @@ npm run deploy
 ## ⚠️ 必须知道的限制
 
 - **为什么没有每日签到**：小米社区每日签到接口要求行为校验 token，实测无论自动请求还是手动签到，**100% 触发极验人机校验**（点选验证码），且验证页只能在小米社区 App 内嵌 WebView 里打开，桌面浏览器无法完成。本项目不做打码、不绕过人机校验，为避免反复触发风控增加封号风险，**主动移除了每日签到功能**，只保留不触发校验的小程序签到、浏览帖子、拔萝卜。每日签到的成长值请在 App 里手动点一次验证码领取。
-- **欢迎 PR 每日签到的合规实现**：非常欢迎提 PR，一起把每日签到补回来。
+- **欢迎 PR 每日签到的合规实现**：如果你有不绕过人机校验、不接打码平台的签到方案（例如风控放行率更高的请求口径、或让用户本人在面板内完成验证的交互流程），非常欢迎提 PR，一起把每日签到补回来。
 - **出口 IP 风控**：部署在哪就走哪的 IP。家宽 IP（NAS 版）最稳；Cloudflare/服务器机房 IP 更容易被小米限流或校验。扫码失败可稍后重试，或用手动导入；任务失败原因会原样写进日志。
 - **passToken 等同账号凭据**：它存在你自己的 KV 里（设了 `DATA_KEY` 则加密）。不要把面板域名 + 管理员密码发给别人，不要把 KV 导出文件发到公开场合。passToken 失效时重新扫码即可，程序也会在 SSO 跳转时自动同步小米滚动续期的新 passToken。
 - **接口可能变化**：小米社区接口为 App/H5 实际调用的非公开接口，小米调整后可能失效，届时看日志里的上游 message 排查。
@@ -115,4 +115,4 @@ Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与�
 
 ## ⭐ Star 趋势
 
-[![Star History Chart](https://star-history.dera.page/svg?repos=Vardven/xiaomi-community-auto)](https://star-history.dera.page/#Vardven/xiaomi-community-auto)
+[![Star History Chart](https://api.star-history.com/svg?repos=Vardven/xiaomi-community-auto&type=Date)](https://star-history.com/#Vardven/xiaomi-community-auto&Date)
