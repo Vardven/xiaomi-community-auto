@@ -47,28 +47,51 @@ DATA_KEY=随机字符串 SETUP_TOKEN=随机字符串 CAPTCHA_API_KEY=你的打�
 
 ## ⚙️ 部署方式二：Cloudflare Workers
 
+推荐 **先 Fork 本仓库**，再在 Cloudflare 导入你自己的 Fork 部署：以后上游更新时，在你的 Fork 仓库点一次 **Sync fork**，Cloudflare 就会自动重新部署。
+
+### 第 1 步：Fork 本仓库
+
+点本页右上角 **Fork** → **Create fork**，仓库会复制一份到你自己的 GitHub 账号下（仓库名保持 `xiaomi-community-auto` 即可）。
+
+### 第 2 步：在 Cloudflare 导入你的 Fork
+
+1. 打开 [Cloudflare Dashboard → Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → **Create application** → **Import a Git repository**（Git 仓库导入），按提示授权 GitHub 并选中你刚 Fork 的 `xiaomi-community-auto`；
+2. 构建配置保持默认（Build command 留空，Deploy command 为 `npx wrangler deploy`），点 **Save and Deploy**。首次部署会自动创建并绑定 KV（无需手动建），之后你的 Fork 的 `main` 分支每次更新都会自动重新部署；
+3. 部署完成后进入该 Worker → **Settings → Variables and Secrets**，添加以下变量后点 **Deploy** 保存（建议都设为 Secret）：
+   - `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化面板；
+   - `DATA_KEY`（强烈建议）：随机字符串，设置后凭据加密存储。**设置后不要更改**，否则旧凭据无法解密，需要重新扫码；
+   - `CAPTCHA_API_KEY`：用于每日签到触发人机验证时自动打码，不填则每日签到会报错并跳过；
+4. 打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 扫码添加账号。
+
+> **注意**：README 在 Fork 后是原样复制的，下方的「Deploy to Cloudflare」按钮链接仍指向原仓库；而 Cloudflare 这个按钮的机制是把源码**克隆**成一个独立新仓库（不是 Fork），所以 Fork 部署请不要在 Fork 仓库里点这个按钮，按上面的步骤在 Cloudflare 面板导入你自己的仓库即可。仓库的 `wrangler.toml` 没有写死 KV 资源 ID，新账号首次部署会自动创建并绑定专属 KV。
+
+<details>
+<summary><code>「 懒人一键部署（Deploy to Cloudflare 按钮，不保留 Fork 关系） 」</code></summary>
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Vardven/xiaomi-community-auto)
 
-1. 点上方按钮，按提示确认资源：会自动创建 KV 并绑定，同时把代码复制到你自己的 GitHub 仓库；
-2. 填 `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化面板；
-3. 填 `DATA_KEY`（强烈建议）：随机字符串，设置后凭据加密存储。**设置后不要更改**，否则旧凭据无法解密，需要重新扫码；
-4. 填 `CAPTCHA_API_KEY`：用于每日签到触发人机验证时自动打码，不填则每日签到会报错并跳过；
-5. 部署完成后打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 扫码添加账号。
+点上方按钮并按提示确认即可：Cloudflare 会把代码**克隆**成你 GitHub 账号下的一个新仓库，自动创建 KV 并绑定、接入 Workers Builds，并在部署页询问 `SETUP_TOKEN`、`DATA_KEY`、`CAPTCHA_API_KEY`（不填也可以，部署后到 Variables and Secrets 补）。
+
+- 适合只想快速体验、不需要跟随上游更新的情况：克隆出来的是独立副本，与上游没有 Fork 关系，GitHub 上没有 **Sync fork** 按钮，上游更新需要手动对比搬运。
+- 想长期跟随上游更新，请用上面的 Fork 方式。
+- 注意：Fork 之后你仓库里的同一个按钮仍指向原仓库，点了只会再克隆一份独立副本，不会部署你的 Fork。
+
+</details>
 
 <details>
 <summary><code>「 Workers 手动部署文字教程 」</code></summary>
 
 ```bash
 npm install
-npx wrangler kv namespace create MI_KV   # 把输出的 id 填进 wrangler.toml
 npx wrangler secret put SETUP_TOKEN
 npx wrangler secret put DATA_KEY
 npx wrangler secret put CAPTCHA_API_KEY
 npm run deploy
 ```
 
+- 无需手动创建 KV：`wrangler.toml` 的 `[[kv_namespaces]]` 只写了 `binding = "MI_KV"`、没有写 id，`wrangler deploy` 会自动创建并绑定（要求 Wrangler ≥ 4.45，本仓库锁定版本已满足），本地部署时会把生成的 id 写回 `wrangler.toml`；已经部署过的 Worker 会自动沿用现有 KV 绑定。
+- 如果想绑定已有的 KV，在 `[[kv_namespaces]]` 里自行加一行 `id = "<你的 KV id>"`。
 - Cloudflare Workers Builds（Git 自动部署）建议配置：Build command 留空或 `pnpm run build`（`package.json` 已提供 no-op build），Deploy command 用 `npx wrangler deploy`。
-- `wrangler.toml` 里的 `MI_KV` id 需填成该账号下真实 KV 的 id。
 - `wrangler.toml` 开启了 `keep_vars = true`：在 Cloudflare 面板配置的变量会在后续部署时自动保留。
 
 </details>
@@ -100,7 +123,7 @@ npm run deploy
 
 - **Cloudflare Workers**：在 Dashboard → Worker → **Settings → Variables and Secrets** 配置（敏感值建议设为 Secret），也可 `npx wrangler secret put <变量名>`。
 - **Docker / NAS**：在 `docker-compose.yml` 的 `environment` 下配置，或运行 `node server/server.mjs` 时以环境变量传入。
-- `MI_KV`、`ASSETS` 属于**绑定**而非环境变量（见下表），由 `wrangler.toml` 或一键部署自动创建，无需手填。
+- `MI_KV`、`ASSETS` 属于**绑定**而非环境变量（见下表），由 Cloudflare 在首次部署时自动创建并绑定，无需手填。
 
 | 变量名 | 必填 | 示例 | 详细备注 |
 | --- | :-: | --- | --- |
@@ -121,11 +144,11 @@ npm run deploy
 | `PORT` | ❌ | `8787` | 仅 Docker / `server/server.mjs`：面板监听端口，默认 `8787`；Workers 不需要 |
 | `DATA_DIR` | ❌ | `./data` | 仅 Docker / `server/server.mjs`：数据目录（`midaily.json`），默认项目根目录下 `data`；备份该目录即可迁移/恢复 |
 
-**绑定（不是环境变量，由 `wrangler.toml` / 一键部署自动配置）**
+**绑定（不是环境变量，由 Cloudflare 首次部署自动创建并绑定）**
 
 | 绑定名 | 必填 | 示例 | 详细备注 |
 | --- | :-: | --- | --- |
-| `MI_KV` | ✅ | `[[kv_namespaces]] binding = "MI_KV"` | 唯一存储：管理员密码哈希、账号凭据、执行记录都存在这个 KV 里。一键部署会自动创建并绑定；手动部署用 `npx wrangler kv namespace create MI_KV` 后把 id 填进 `wrangler.toml`。Docker 版用本地 `data/midaily.json` 替代，无需配置 |
+| `MI_KV` | ✅ | `[[kv_namespaces]] binding = "MI_KV"` | 唯一存储：管理员密码哈希、账号凭据、执行记录都存在这个 KV 里。`wrangler.toml` 未写死 id，首次部署自动创建并绑定你的专属 KV（已部署过的 Worker 会沿用现有绑定）；如需绑定已有 KV，自行在 `[[kv_namespaces]]` 加一行 `id = "<你的 KV id>"`。Docker 版用本地 `data/midaily.json` 替代，无需配置 |
 | `ASSETS` | ✅ | `[assets] binding = "ASSETS"` | 静态网页面板资源绑定，`wrangler.toml` 已配置；Docker 版由 `server/server.mjs` 直接读 `public/`，无需配置 |
 
 </details>

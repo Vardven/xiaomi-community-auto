@@ -11,11 +11,12 @@ directory = "./public"
 binding = "ASSETS"
 not_found_handling = "none"
 
-# 唯一 KV binding：一键部署时 Cloudflare 会自动创建并绑定；
-# 手动部署用 `wrangler kv namespace create MI_KV` 后把 id 填到下面一行。
+# 唯一 KV binding：故意不写 id，交给 Wrangler 自动供应（要求 Wrangler >= 4.45）：
+# - 全新账号首次部署（Fork 后导入 / Deploy to Cloudflare 按钮）：自动创建并绑定专属 KV；
+# - 已经部署过的 Worker：自动沿用现有 KV 绑定，不会换库、不丢数据。
+# 如需绑定指定 KV，自行在下面加一行 id = "<你的 KV id>"。
 [[kv_namespaces]]
 binding = "MI_KV"
-id = "c2408c4c4d0b408ea1eb01e3b2e3a6cd"
 
 # 每 5 分钟轮询一次（UTC）。执行时刻是**每个账号各自的属性**（北京时间 HH:MM，
 # 面板卡片上设置）：scheduled() 只挑「到点后 60 分钟窗口内、今日未完成」的账号，
