@@ -1261,7 +1261,11 @@ test('面板结构：执行记录具备搜索、筛选与删除控件', () => {
     assert.match(html, new RegExp(`id="${id}"`));
   }
   assert.match(html, /data-filter="failed"/);
+  assert.match(html, /placeholder="搜索账号名 \/ 日期 \/ 结果 \/ 内容"/);
   assert.match(js, /function renderLogs\(/);
+  assert.match(js, /beijingText\(log\.at\)/, '搜索应覆盖完整北京时间');
+  assert.match(js, /status\.push\('失败'\)/, '搜索应覆盖结果状态');
+  assert.match(js, /记录编号：/, '展开详情应显示可搜索的记录编号');
   assert.match(js, /function logSearchText\(/);
   assert.match(js, /function isFailedLog\(/);
   assert.match(js, /async function deleteLog\(/);

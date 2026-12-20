@@ -326,7 +326,17 @@ function relativeTime(iso) {
 }
 
 function logSearchText(log) {
-  const parts = [log.id, log.at, log.beijing, log.trigger, TRIGGER_TEXT[log.trigger] || ''];
+  const s = log.summary || {};
+  const status = [];
+  if (Number(s.success) > 0) status.push('成功');
+  if (Number(s.partial) > 0) status.push('部分完成');
+  if (Number(s.failed) > 0) status.push('失败');
+  if (Number(s.skipped) > 0) status.push('跳过');
+  // 覆盖用户看得见的维度：时间、触发方式、结果状态、账号名、任务明细；编号也保留（详情里可见）
+  const parts = [
+    log.id, log.at, beijingText(log.at), log.beijing, log.trigger,
+    TRIGGER_TEXT[log.trigger] || '', ...status,
+  ];
   for (const entry of log.entries || []) {
     parts.push(entry.name, entry.message, entry.result);
     for (const task of entry.tasks || []) parts.push(task.label, task.message, task.result);
@@ -367,6 +377,7 @@ function renderLogs() {
       const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
       return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
     }).join('\n');
+    const idLine = log.id ? `\n\n记录编号：${log.id}` : '';
     const failed = isFailedLog(log);
     const bits = [`成功 ${s.success || 0}/${s.total || 0}`];
     if (s.partial) bits.push(`部分 ${s.partial}`);
@@ -380,7 +391,7 @@ function renderLogs() {
           <span class="log-result${failed ? ' is-failed' : ''}">${esc(bits.join(' · '))}</span>
           <span class="log-arrow" aria-hidden="true">›</span>
         </summary>
-        <div class="detail">${esc(detail)}</div>
+        <div class="detail">${esc(detail + idLine)}</div>
       </details>
       <button class="log-del" type="button" data-del-id="${esc(log.id || '')}" title="删除这条记录" aria-label="删除这条记录">×</button>
     </div>`;
