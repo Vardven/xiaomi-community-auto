@@ -63,6 +63,38 @@ npm run deploy
 
 > Cloudflare Workers Builds（Git 自动部署）建议配置：Build command 留空或 `pnpm run build`（`package.json` 已提供 no-op build），Deploy command 用 `npx wrangler deploy`；`wrangler.toml` 里的 `MI_KV` id 需填成该账号下真实 KV 的 id。
 
+## 🔑 环境变量说明
+
+- **Cloudflare Workers**：在 Dashboard → Worker → **Settings → Variables and Secrets** 配置（标记 Secret 的建议用 Secret），也可 `npx wrangler secret put <变量名>`；仓库里的 `wrangler.toml` 只保留通用默认值（`keep_vars = true` 会保留你在面板配置的变量，不会被部署覆盖）。
+- **Docker / NAS**：在 `docker-compose.yml` 的 `environment` 下配置，或运行 `node server/server.mjs` 时以环境变量传入。
+- `MI_KV`、`ASSETS` 属于**绑定**而非环境变量（见下表），由 `wrangler.toml` 或一键部署自动创建，无需手动填写。
+
+| 变量名 | 必填 | 示例 | 详细备注 |
+| --- | :-: | --- | --- |
+| `SETUP_TOKEN` | ❌ | `openssl rand -hex 16` | 首次初始化面板的**部署令牌**，防止别人抢先设置管理员密码；不填时第一个打开面板的人可直接初始化。设置后请妥善保存，面板初始化完成后不再使用。建议设为 Secret |
+| `DATA_KEY` | ❌ | `openssl rand -hex 32` | 凭据加密密钥：设置后小米 `passToken` / 社区 Cookie 以 AES-256-GCM 加密存入 KV。**设置后不要更改**，改了旧凭据解不开，需删除账号重新扫码；不填则以明文存储。建议设为 Secret |
+| `CAPTCHA_API_KEY` | ✅ | `your-2captcha-api-key` | 每日签到打码凭据（不填时签到遇到人机验证会报错并跳过，其他任务不受影响）。`2captcha` 模式填 2Captcha API Key；`selfhosted` 模式填自建求解服务的访问令牌（对应服务端 `SOLVER_TOKEN`，作为请求头 `X-Auth-Token` 发送）。建议设为 Secret |
+| `CAPTCHA_PROVIDER` | ❌ | `2captcha` | 打码平台：`2captcha`（默认，付费）或 `selfhosted`（自建求解服务，兼容别名 `self-hosted` / `solver` / `local` / `custom`）。仓库默认 `2captcha`；用自建服务请填在面板/环境变量里，不要写进 `wrangler.toml` |
+| `CAPTCHA_API_BASE` | ❌ | `https://api.2captcha.com` | 打码平台地址。`2captcha` 默认 `https://api.2captcha.com`（若填 `https://2captcha.com` 会自动归一，避免 Workers 边缘 403 `error code: 1003`）；`selfhosted` 填自建服务地址，如 `http://<服务器IP>.sslip.io:8880`。**Workers 禁止 fetch 裸 IP**，必须用域名（sslip.io 或自己的域名 + A 记录），端口 8880 |
+| `CAPTCHA_TIMEOUT_MS` | ❌ | `90000` | 2Captcha 任务总超时（毫秒），默认 `90000` |
+| `CAPTCHA_POLL_INTERVAL_MS` | ❌ | `3000` | 轮询 2Captcha 任务结果的间隔（毫秒），默认 `3000`，最小 `100` |
+| `CAPTCHA_REQUEST_TIMEOUT_MS` | ❌ | `30000` | 请求打码平台 / 自建服务的单次 HTTP 超时（毫秒），默认 `30000`，最小 `1000` |
+| `CAPTCHA_DELAY_MIN_MS` | ❌ | `2000` | 识别完成后、提交验证前的随机等待下限（毫秒），默认 `2000`（`wrangler.toml` 已设 `2000`） |
+| `CAPTCHA_DELAY_MAX_MS` | ❌ | `3000` | 随机等待上限（毫秒），默认 `3000`；低于下限时自动按 `CAPTCHA_DELAY_MIN_MS` 生效 |
+| `CHECKIN_SOLVER_TIMEOUT_MS` | ❌ | `80000` | 仅 `selfhosted` 模式：签到中继 `/xiaomi/checkin-token` 的客户端总超时（毫秒），默认 `80000`；会自动预留 8 秒余量发给服务端（服务端上限 90 秒） |
+| `CHECKIN_VERIFY_COOKIE` | ❌ | `0` | 设为 `1` 才在 **2captcha 直连路径**请求 `/captcha/v2/data` 时携带账号 Cookie（带 Cookie 更容易触发 `t=4/5` reCAPTCHA，仅排障时可开）；默认不携带。`selfhosted` 中继模式不走此路径 |
+| `COOKIE_SECURE` | ❌ | `true` | 面板登录会话 Cookie 是否带 `Secure` 属性。只有显式设为 `false` 才关闭：**Workers 默认 `true`**；Docker 默认 `false`（局域网 HTTP 访问用 `false`，套了 HTTPS 反向代理后改 `true`） |
+| `PBKDF2_ITERATIONS` | ❌ | `30000` | 管理员密码 PBKDF2 迭代次数。Workers 默认 `30000`（免费版单请求 CPU 上限约 10ms，调高可能导致登录 1102 超限）；Docker 版默认 `100000` |
+| `PORT` | ❌ | `8787` | 仅 Docker / `server/server.mjs`：面板监听端口，默认 `8787`；Cloudflare Worker 不需要 |
+| `DATA_DIR` | ❌ | `./data` | 仅 Docker / `server/server.mjs`：数据目录（`midaily.json`），默认项目根目录下 `data`；备份该目录即可迁移/恢复 |
+
+**绑定（不是环境变量，由 `wrangler.toml` / 一键部署自动配置）**
+
+| 绑定名 | 必填 | 示例 | 详细备注 |
+| --- | :-: | --- | --- |
+| `MI_KV` | ✅ | `[[kv_namespaces]] binding = "MI_KV"` | 唯一存储：管理员密码哈希、小米账号凭据、执行记录都存在这个 KV 里。Cloudflare 一键部署会自动创建并绑定；手动部署用 `npx wrangler kv namespace create MI_KV` 后把 id 填进 `wrangler.toml`。Docker 版用本地 `data/midaily.json` 替代，无需配置 |
+| `ASSETS` | ✅ | `[assets] binding = "ASSETS"` | 静态网页面板资源绑定，`wrangler.toml` 已配置；Docker 版由 `server/server.mjs` 直接读 `public/`，无需配置 |
+
 ## 📖 使用说明
 
 1. **添加账号**：面板「扫码添加账号」→ 可先填备注名和每天执行时间 → 生成二维码 → 小米手机「设置 > 小米账号」扫码（或小米社区 App 扫一扫）→ 手机上确认登录。添加成功后卡片会显示社区昵称和成长值。
