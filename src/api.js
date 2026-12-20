@@ -342,6 +342,9 @@ export async function handleApi(ctx, request, url) {
     if (action === 'checkin/prepare' && method === 'POST') {
       if (account.tasks && account.tasks.checkin === false) return ok({ skip: true, reason: '每日签到未启用' });
       if (checkinAlreadyDone(account, today)) return ok({ alreadyDone: true });
+      // selfhosted：签到 token 由自建中继在服务端走完验证页换取，浏览器本地申请挑战没有意义，
+      // 直接告诉前端跳过本地步骤，交给 Worker 的 /run 走中继。
+      if (isSelfHostedProvider(captchaConfig(ctx).provider)) return ok({ relay: true });
       // 只生成请求体，不在这里发网络请求；由面板所在浏览器直接 POST，
       // 让 /captcha/v2/data 使用面板本地（中国大陆）IP。
       const verifyRequest = await buildCheckinVerifyRequest(ctx, null, { browser: true });

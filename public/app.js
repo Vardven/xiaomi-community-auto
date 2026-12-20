@@ -74,6 +74,8 @@ async function browserCheckinToken(account) {
   if (checkinAlreadyDone(account)) return '';
   const prep = await api(`/api/accounts/${account.id}/checkin/prepare`, { method: 'POST', body: {} });
   if (prep.skip || prep.alreadyDone) return '';
+  // selfhosted 模式由服务端中继直接换 token，跳过浏览器本地申请挑战
+  if (prep.relay) return '';
   const req = prep.request;
   if (!req || !req.url) throw new Error('面板未返回验证请求');
   const resp = await fetch(req.url, {

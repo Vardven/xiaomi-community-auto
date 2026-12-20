@@ -802,7 +802,7 @@ test('每日签到：启用 checkin 后自动过极验并上报 token', async ()
   assert.equal(log.entries[0].tasks[0].result, 'done');
 });
 
-test('浏览器本地验证：selfhosted 下 prepare 只生成请求，solve 走签到中继返回 token', async () => {
+test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solve 直接返回中继 token', async () => {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
@@ -859,19 +859,8 @@ test('浏览器本地验证：selfhosted 下 prepare 只生成请求，solve 走
 
   const prep = await call('/api/accounts/acc_1/checkin/prepare', {});
   assert.equal(prep.data.ok, true);
-  const req = prep.data.data.request;
-  assert.match(req.url, /^https:\/\/verify\.sec\.xiaomi\.com\/captcha\/v2\/data\?/);
-  assert.equal(req.method, 'POST');
-  assert.equal(req.headers['content-type'], 'application/x-www-form-urlencoded');
-  assert.equal(req.headers['x-requested-with'], 'com.xiaomi.vipaccount');
-  assert.equal(req.headers['user-agent'], undefined);
-  assert.equal(req.headers.origin, undefined);
-  assert.equal(req.headers.referer, undefined);
-  assert.equal(req.headers.cookie, undefined);
-  const form = new URLSearchParams(req.body);
-  assert.ok(form.get('s'));
-  assert.ok(form.get('d'));
-  assert.equal(form.get('a'), 'GROW_UP_CHECKIN');
+  assert.equal(prep.data.data.relay, true, 'selfhosted 下 prepare 直接让前端跳过本地步骤');
+  assert.equal(prep.data.data.request, undefined);
   assert.equal(calls.length, 0, 'prepare 不应向小米发请求');
 
   const captchaUrl = 'https://static-verify.sec.xiaomi.com/v2/html/check.html?t=7&k=3dc42a135a8d45118034d1ab68213073&e=enc-local&c=gt-local&l=ch-local&locale=zh_CN';
