@@ -362,6 +362,8 @@ async function pollQr(sessionId) {
     } catch (err) {
       $('qrStatus').textContent = err.message;
       qrPolling = false;
+      // 长轮询可能只是前端超时/断线，服务端仍可能在稍后完成添加，稍后补刷一次账号列表
+      setTimeout(() => { loadAccounts().catch(() => {}); }, 1500);
       return;
     }
     if (data.state === 'success') {
@@ -388,7 +390,11 @@ async function pollQr(sessionId) {
 function openModal(id) { $(id).hidden = false; }
 function closeModal(id) {
   $(id).hidden = true;
-  if (id === 'qrModal') qrPolling = false;
+  if (id === 'qrModal') {
+    qrPolling = false;
+    // 关闭扫码框时同步一次账号列表：服务端若在中途才完成添加，也能立刻看到
+    loadAccounts().catch(() => {});
+  }
 }
 
 // ---------- 初始化 ----------
