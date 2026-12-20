@@ -1,0 +1,435 @@
+/* 小米社区每日任务面板前端（零构建） */
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+function beijingText(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '';
+  const d = new Date(t + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+let accounts = [];
+let wxTargetId = null;
+let qrPolling = false;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    method: options.method || 'GET',
+    headers: options.body ? { 'content-type': 'application/json' } : undefined,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!data || !data.ok) {
+    const message = (data && data.error && data.error.message) || `请求失败（HTTP ${response.status}）`;
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
+  }
+  return data.data;
+}
+
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+function esc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+function resultBadge(account) {
+  if (account.credError) return '<span class="badge badge-bad">凭据不可用</span>';
+  if (!account.enabled) return '<span class="badge">已停用</span>';
+  if (account.todayDone) return '<span class="badge badge-ok">今日已完成</span>';
+  const last = account.lastRun;
+  if (last && last.result === 'partial') return '<span class="badge badge-warn">今日部分完成</span>';
+  if (last && last.result === 'failed') return '<span class="badge badge-bad">上次失败</span>';
+  return '<span class="badge">今日待执行</span>';
+}
+
+function renderAccounts() {
+  $('accountCount').textContent = accounts.length ? `（${accounts.length} 个）` : '';
+  $('emptyState').hidden = accounts.length > 0;
+  $('accountList').innerHTML = accounts.map((account) => {
+    const profile = account.profile || {};
+    const pointText = profile.point !== null && profile.point !== undefined
+      ? `成长值 ${esc(profile.point)}${profile.title ? ` · ${esc(profile.title)}` : ''}`
+      : '成长值未知（点刷新读取）';
+    const avatar = profile.avatar
+      ? `<img class="avatar" src="${esc(profile.avatar)}" alt="">`
+      : `<div class="avatar">${esc((account.name || '米').slice(0, 1))}</div>`;
+    const last = account.lastRun;
+    const lastHtml = last
+      ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(last.message || '')}
+          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(task.message || '')}</span>`).join('')}
+        </div>`
+      : '<div class="last-run">还没有执行过，可点「立即执行」试一次。</div>';
+    return `
+    <article class="account-card" data-id="${esc(account.id)}">
+      <div class="account-head">
+        ${avatar}
+        <div class="account-title">
+          <div class="name">${esc(account.name)}</div>
+          <div class="sub">小米 ID ${esc(account.userIdMasked)} · ${pointText}</div>
+        </div>
+        ${resultBadge(account)}
+      </div>
+      <div class="account-controls">
+        <label>每天随机执行时段（北京时间）
+          <select class="window-input">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === account.windowHour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 内随机</option>`).join('')}</select>
+        </label>
+        <div class="switch-row">
+          <label><input type="checkbox" class="task-wx" ${account.tasks.wxCheckin ? 'checked' : ''}> 小程序签到</label>
+          <label><input type="checkbox" class="task-browse" ${account.tasks.browsePost ? 'checked' : ''}> 浏览帖子</label>
+          <label><input type="checkbox" class="task-carrot" ${account.tasks.carrot ? 'checked' : ''}> 拔萝卜</label>
+          <label><input type="checkbox" class="enabled-input" ${account.enabled ? 'checked' : ''}> 启用定时</label>
+        </div>
+        <div class="account-actions">
+          <button class="btn renew-btn">续期</button>
+          <button class="btn wx-btn">绑定微信</button>
+          <button class="btn refresh-btn">刷新状态</button>
+          <button class="btn run-btn">立即执行</button>
+          <button class="btn btn-danger delete-btn">删除</button>
+        </div>
+      </div>
+      ${lastHtml}
+    </article>`;
+  }).join('');
+
+  document.querySelectorAll('.account-card').forEach((card) => {
+    const id = card.dataset.id;
+    const save = async () => {
+      try {
+        const data = await api(`/api/accounts/${id}`, {
+          method: 'PATCH',
+          body: {
+            windowHour: Number(card.querySelector('.window-input').value),
+            enabled: card.querySelector('.enabled-input').checked,
+            tasks: {
+                wxCheckin: card.querySelector('.task-wx').checked,
+              browsePost: card.querySelector('.task-browse').checked,
+              carrot: card.querySelector('.task-carrot').checked,
+            },
+          },
+        });
+        replaceAccount(data.account);
+        toast('已保存，定时即时生效');
+      } catch (err) { toast(err.message); }
+    };
+    card.querySelectorAll('input, select').forEach((input) => input.addEventListener('change', save));
+
+    card.querySelector('.run-btn').addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '执行中…（浏览任务约 10 秒）';
+      try {
+        const data = await api(`/api/accounts/${id}/run`, { method: 'POST' });
+        replaceAccount(data.account);
+        toast(data.log.entries[0] ? data.log.entries[0].message : '执行完成');
+        loadLogs();
+      } catch (err) { toast(err.message); }
+      btn.disabled = false;
+      btn.textContent = '立即执行';
+    });
+
+    card.querySelector('.renew-btn').addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '续期中…';
+      try {
+        const data = await api(`/api/accounts/${id}/renew`, { method: 'POST' });
+        replaceAccount(data.account);
+        toast(data.message);
+      } catch (err) { toast(`续期失败：${err.message}`); }
+      btn.disabled = false;
+      btn.textContent = '续期';
+    });
+
+    card.querySelector('.wx-btn').addEventListener('click', () => {
+      wxTargetId = id;
+      const acc = accounts.find((a) => a.id === id) || {};
+      $('wxAccountName').textContent = acc.name || acc.userIdMasked || '';
+      $('wxCheckResult').textContent = '';
+      openModal('wxModal');
+    });
+
+    card.querySelector('.refresh-btn').addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/accounts/${id}/refresh`, { method: 'POST' });
+        replaceAccount(data.account);
+        if (data.warning) toast(data.warning);
+        else if (data.tasks.length) {
+          toast(data.tasks.map((t) => `${t.name}${t.done ? '✓' : '（未完成）'}`).join(' · '));
+        } else toast('已刷新');
+      } catch (err) { toast(err.message); }
+      btn.disabled = false;
+    });
+
+    card.querySelector('.delete-btn').addEventListener('click', async () => {
+      const account = accounts.find((item) => item.id === id);
+      if (!confirm(`删除账号「${account ? account.name : ''}」？只删本面板里的凭据，不影响小米账号本身。`)) return;
+      try {
+        await api(`/api/accounts/${id}`, { method: 'DELETE' });
+        accounts = accounts.filter((item) => item.id !== id);
+        renderAccounts();
+        toast('已删除');
+      } catch (err) { toast(err.message); }
+    });
+  });
+}
+
+function replaceAccount(updated) {
+  const index = accounts.findIndex((item) => item.id === updated.id);
+  if (index >= 0) accounts[index] = updated;
+  else accounts.push(updated);
+  renderAccounts();
+}
+
+async function loadAccounts() {
+  const data = await api('/api/accounts');
+  accounts = data.accounts;
+  $('beijingClock').textContent = `北京时间 ${data.beijing}`;
+  $('dataKeyBanner').hidden = data.dataKeyConfigured;
+  renderAccounts();
+}
+
+async function loadLogs() {
+  try {
+    const data = await api('/api/logs');
+    if (!data.logs.length) {
+      $('logList').innerHTML = '<div class="log-item muted">暂无执行记录</div>';
+      return;
+    }
+    const triggerText = { cron: '定时', manual: '手动全部', single: '手动单账号' };
+    $('logList').innerHTML = data.logs.map((log) => {
+      const s = log.summary || {};
+      const detail = (log.entries || []).map((entry) => {
+        const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
+        return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
+      }).join('\n');
+      return `<div class="log-item">
+        <details>
+          <summary>${esc(log.beijing)} · ${esc(triggerText[log.trigger] || log.trigger)}
+            · 成功 ${s.success || 0}/${s.total || 0}${s.partial ? ` · 部分 ${s.partial}` : ''}${s.failed ? ` · 失败 ${s.failed}` : ''}
+            ${s.growth ? ` · 成长值 +${s.growth}` : ''}</summary>
+          <div class="detail">${esc(detail)}</div>
+        </details>
+      </div>`;
+    }).join('');
+  } catch (err) {
+    $('logList').innerHTML = `<div class="log-item error">${esc(err.message)}</div>`;
+  }
+}
+
+// ---------- 扫码 ----------
+async function startQr() {
+  const btn = $('qrStartBtn');
+  btn.disabled = true;
+  $('qrStatus').textContent = '正在向小米申请二维码…';
+  try {
+    const data = await api('/api/qr/start', {
+      method: 'POST',
+      body: { name: $('qrName').value.trim(), time: `${String($('qrTime').value).padStart(2, '0')}:00` },
+    });
+    const img = $('qrImage');
+    img.src = `${data.imageUrl}&t=${Date.now()}`;
+    img.hidden = false;
+    $('qrStatus').textContent = '请用小米手机扫码，并在手机上确认登录…';
+    qrPolling = true;
+    pollQr(data.sessionId);
+  } catch (err) {
+    $('qrStatus').textContent = err.message;
+  }
+  btn.disabled = false;
+}
+
+async function pollQr(sessionId) {
+  while (qrPolling) {
+    let data;
+    try {
+      data = await api('/api/qr/poll', { method: 'POST', body: { sessionId } });
+    } catch (err) {
+      $('qrStatus').textContent = err.message;
+      qrPolling = false;
+      return;
+    }
+    if (data.state === 'success') {
+      qrPolling = false;
+      replaceAccount(data.account);
+      closeModal('qrModal');
+      toast(data.warning
+        ? `账号已添加，但社区 Cookie 换取失败：${data.warning}`
+        : `${data.isNew ? '添加成功' : '已更新凭据'}：${data.account.name}`);
+      return;
+    }
+    if (data.state === 'expired') {
+      qrPolling = false;
+      $('qrStatus').textContent = data.message || '二维码已过期，请重新生成';
+      $('qrImage').hidden = true;
+      return;
+    }
+    $('qrStatus').textContent = data.state === 'scanned'
+      ? '已扫码，请在手机上点确认登录…'
+      : '请用小米手机扫码，并在手机上确认登录…';
+  }
+}
+
+function openModal(id) { $(id).hidden = false; }
+function closeModal(id) {
+  $(id).hidden = true;
+  if (id === 'qrModal') qrPolling = false;
+}
+
+// ---------- 初始化 ----------
+async function init() {
+  const status = await api('/api/status');
+  $('beijingClock').textContent = `北京时间 ${status.beijing}`;
+  if (status.authed) {
+    $('authView').hidden = true;
+    $('mainView').hidden = false;
+    $('runAllBtn').hidden = false;
+    $('logoutBtn').hidden = false;
+    await loadAccounts();
+    loadLogs();
+    return;
+  }
+  $('mainView').hidden = true;
+  $('authView').hidden = false;
+  if (!status.initialized) {
+    $('authTitle').textContent = '首次使用：设置管理员密码';
+    $('authHint').textContent = '这个密码用来保护面板（里面存着你的小米账号凭据），请设一个强密码。';
+    $('setupTokenRow').hidden = !status.setupTokenRequired;
+    $('authSubmit').textContent = '设置并进入面板';
+  } else {
+    $('authTitle').textContent = '登录面板';
+    $('authHint').textContent = '';
+    $('setupTokenRow').hidden = true;
+    $('authSubmit').textContent = '登录';
+  }
+  $('authForm').dataset.mode = status.initialized ? 'login' : 'setup';
+}
+
+$('authForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('authError').textContent = '';
+  const mode = event.currentTarget.dataset.mode;
+  try {
+    if (mode === 'setup') {
+      await api('/api/setup', {
+        method: 'POST',
+        body: { password: $('passwordInput').value, setupToken: $('setupTokenInput').value },
+      });
+    } else {
+      await api('/api/login', { method: 'POST', body: { password: $('passwordInput').value } });
+    }
+    $('passwordInput').value = '';
+    await init();
+  } catch (err) {
+    $('authError').textContent = err.message;
+  }
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  await api('/api/logout', { method: 'POST' }).catch(() => {});
+  location.reload();
+});
+
+$('runAllBtn').addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  if (!accounts.length) { toast('还没有账号，先扫码添加'); return; }
+  btn.disabled = true;
+  btn.textContent = '执行中…';
+  try {
+    const data = await api('/api/run-all', { method: 'POST' });
+    accounts = data.accounts;
+    renderAccounts();
+    const s = data.log.summary;
+    toast(`完成：成功 ${s.success}/${s.total}${s.growth ? `，成长值 +${s.growth}` : ''}`);
+    loadLogs();
+  } catch (err) { toast(err.message); }
+  btn.disabled = false;
+  btn.textContent = '立即全部执行';
+});
+
+$('addBtn').addEventListener('click', () => openModal('qrModal'));
+$('importBtn').addEventListener('click', () => openModal('importModal'));
+$('qrStartBtn').addEventListener('click', startQr);
+$('refreshLogsBtn').addEventListener('click', loadLogs);
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+document.querySelectorAll('.modal').forEach((modal) => {
+  modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(modal.id); });
+});
+
+$('importSubmit').addEventListener('click', async () => {
+  $('importError').textContent = '';
+  try {
+    const data = await api('/api/accounts/import', {
+      method: 'POST',
+      body: {
+        name: $('importName').value.trim(),
+        userId: $('importUserId').value.trim(),
+        passToken: $('importPassToken').value.trim(),
+        time: `${String($('importTime').value).padStart(2, '0')}:00`,
+      },
+    });
+    $('importPassToken').value = '';
+    replaceAccount(data.account);
+    closeModal('importModal');
+    toast(data.warning ? `已导入，但验证失败：${data.warning}` : `导入成功：${data.account.name}`);
+  } catch (err) {
+    $('importError').textContent = err.message;
+  }
+});
+
+$('passwordForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    await api('/api/password', {
+      method: 'POST',
+      body: { current: $('currentPassword').value, next: $('nextPassword').value },
+    });
+    $('currentPassword').value = '';
+    $('nextPassword').value = '';
+    toast('管理员密码已修改');
+  } catch (err) { toast(err.message); }
+});
+
+init().catch((err) => {
+  $('authView').hidden = false;
+  $('authError').textContent = err.message;
+});
+
+$('wxCheckBtn').addEventListener('click', async (event) => {
+  if (!wxTargetId) return;
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  $('wxCheckResult').textContent = '检测中…';
+  try {
+    const data = await api(`/api/accounts/${wxTargetId}/wxcheck`, { method: 'POST' });
+    replaceAccount(data.account);
+    $('wxCheckResult').textContent = `绑定可用，小程序签到结果：${data.message}${data.growth ? `（成长值 +${data.growth}）` : ''}`;
+    toast('微信绑定可用');
+  } catch (err) {
+    $('wxCheckResult').textContent = err.message;
+  }
+  btn.disabled = false;
+});
+
+// 扫码/导入弹窗的时段下拉（24 个整点时段，段内随机执行）
+for (const id of ['qrTime', 'importTime']) {
+  const el = $(id);
+  if (el && el.tagName === 'SELECT') {
+    el.innerHTML = Array.from({ length: 24 }, (_, h) =>
+      `<option value="${h}" ${h === 0 ? 'selected' : ''}>${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 内随机</option>`).join('');
+  }
+}

@@ -1,0 +1,23 @@
+services:
+  xiaomi-community-auto:
+    build: .
+    container_name: xiaomi-community-auto
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      # 凭据加密密钥：填任意随机字符串，设置后不要更改（改了旧凭据解不开）
+      DATA_KEY: "change-me-to-a-random-string"
+      # 首次初始化面板的部署令牌，防止他人抢先设置管理员密码
+      SETUP_TOKEN: "change-me-too"
+      # 极验打码：2Captcha API key（不填则签到遇到人机验证会报错）
+      CAPTCHA_API_KEY: "your-2captcha-api-key"
+      # 识别完成后等待 2~3 秒再提交验证
+      CAPTCHA_DELAY_MIN_MS: "2000"
+      CAPTCHA_DELAY_MAX_MS: "3000"
+      # 默认不向小米 verify 接口发送账号 Cookie；设为 1 才携带（更易触发 reCAPTCHA t=4/5）
+      CHECKIN_VERIFY_COOKIE: "0"
+      # 局域网 http 访问保持 false；套了 https 反向代理后改 true
+      COOKIE_SECURE: "false"
+    volumes:
+      - ./data:/data

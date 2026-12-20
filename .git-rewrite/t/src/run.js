@@ -1,0 +1,193 @@
+// 任务执行编排：手动运行与 Cron 共用同一条路径。
+// 单账号流程：确保社区 Cookie 有效（失效则用 passToken 换新的）-> 拉每日任务状态
+// -> 只跑「已启用且未完成」的任务 -> 回读成长值 -> 写回账号 lastRun + 执行日志。
+
+import { appendLog, getAccounts, putAccounts } from './store.js';
+import { TASK_DEFS, adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile } from './xiaomi.js';
+import { beijingParts, isoNow, randomId, sleep } from './util.js';
+
+async function ensureCookies(ctx, account) {
+  const hasCookies = account.cookies && (account.cookies.miui_vip_ph || account.cookies.miui_vip_a_ph);
+  if (!hasCookies) {
+    adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+    return true;
+  }
+  // passToken 靠滚动续期保活：超过 7 天没换过就主动换一次，失败不影响本次任务
+  const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
+  if (ctx.now() - refreshedAt > 7 * 24 * 3600 * 1000) {
+    try {
+      adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      return true;
+    } catch { /* 旧 Cookie 还能用就先用着 */ }
+  }
+  return false;
+}
+
+/** 跑单个账号的已启用任务，返回明细 entry（不写 KV，写回由调用方统一做）。 */
+export async function runAccount(ctx, account, options = {}) {
+  const startedAt = ctx.now();
+  const entry = {
+    accountId: account.id,
+    name: account.name,
+    userId: account.userId,
+    tasks: [],
+    growth: 0,
+    result: 'failed',
+    message: '',
+    durationMs: 0,
+  };
+  try {
+    if (account.credError) throw new Error(`凭据不可用：${account.credError}`);
+    if (!account.passToken) throw new Error('缺少 passToken，请重新扫码登录');
+    await ensureCookies(ctx, account);
+
+    let daily;
+    try {
+      daily = await fetchDailyTasks(ctx, account);
+    } catch (err) {
+      if (!err.cookieInvalid) throw err;
+      // Cookie 失效：用 passToken 换一份新的再试一次
+      adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      daily = await fetchDailyTasks(ctx, account);
+    }
+
+    const enabledDefs = TASK_DEFS.filter((def) => {
+      if (def.key === 'wxCheckin') return Boolean(account.tasks && account.tasks.wxCheckin);
+      return !account.tasks || account.tasks[def.key] !== false;
+    });
+    if (!enabledDefs.length) {
+      entry.result = 'skipped';
+      entry.message = '该账号未启用任何任务';
+      return finish(entry, startedAt, ctx);
+    }
+
+    const today = beijingParts(ctx.now()).date;
+    const prevTasks = (account.lastRun && account.lastRun.date === today && account.lastRun.tasks) || [];
+    let doneCount = 0;
+    for (const def of enabledDefs) {
+      // 小程序签到不在每日任务列表里，重复上报会被上游拒绝；今天已成功过就直接算完成
+      if (def.key === 'wxCheckin' && (account.wxDoneDate === today || prevTasks.some((t) => t.key === 'wxCheckin' && ['done', 'already_done'].includes(t.result)))) {
+        entry.tasks.push({ key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
+        doneCount += 1;
+        continue;
+      }
+      const state = daily.find((task) => def.match(task.name));
+      if (state && state.done) {
+        entry.tasks.push({ key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
+        doneCount += 1;
+        continue;
+      }
+      try {
+        const outcome = await def.run(ctx, account, options);
+        const growth = Number(outcome.growth) || 0;
+        entry.growth += growth;
+        entry.tasks.push({
+          key: def.key,
+          label: def.label,
+          result: 'done',
+          growth,
+          message: growth ? `成长值 +${growth}` : (outcome.message || '成功'),
+        });
+        if (def.key === 'wxCheckin') account.wxDoneDate = today;
+        doneCount += 1;
+      } catch (err) {
+        entry.tasks.push({
+          key: def.key,
+          label: def.label,
+          result: 'failed',
+          message: String((err && err.message) || err),
+          ...(err && err.captchaUrl ? { captchaUrl: err.captchaUrl } : {}),
+        });
+      }
+    }
+
+    const profile = await fetchProfile(ctx, account);
+    if (Object.keys(profile).length) {
+      account.profile = { ...(account.profile || {}), ...profile };
+      entry.point = profile.point ?? null;
+      entry.nickName = profile.nickName || '';
+    }
+
+    if (doneCount === enabledDefs.length) {
+      entry.result = entry.tasks.some((task) => task.result === 'done') ? 'success' : 'already_done';
+      entry.message = entry.growth ? `全部完成，成长值 +${entry.growth}` : '全部任务今日已完成';
+    } else if (doneCount > 0) {
+      entry.result = 'partial';
+      entry.message = `完成 ${doneCount}/${enabledDefs.length}，其余见明细`;
+    } else {
+      entry.result = 'failed';
+      entry.message = entry.tasks.map((task) => `${task.label}：${task.message}`).join('；') || '执行失败';
+    }
+  } catch (err) {
+    entry.result = 'failed';
+    entry.message = String((err && err.message) || err);
+  }
+  return finish(entry, startedAt, ctx);
+}
+
+function finish(entry, startedAt, ctx) {
+  entry.durationMs = Math.max(0, ctx.now() - startedAt);
+  entry.at = isoNow(ctx.now());
+  entry.beijingDate = beijingParts(ctx.now()).date;
+  return entry;
+}
+
+/**
+ * 跑一批账号并统一写回（accounts 一次写 + 日志一次写）。
+ * trigger: 'manual' | 'cron' | 'single'
+ */
+export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, options = {} } = {}) {
+  const accounts = await getAccounts(ctx);
+  const targets = accounts.filter((account) => {
+    if (accountIds) return accountIds.includes(account.id);
+    return account.enabled !== false;
+  });
+  if (trigger === 'cron') {
+    const { date } = beijingParts(ctx.now());
+    for (const account of targets) {
+      const prev = account.cronAttempts && account.cronAttempts.date === date
+        ? account.cronAttempts
+        : { date, count: 0, lastAtMs: 0 };
+      account.cronAttempts = { date, count: (Number(prev.count) || 0) + 1, lastAtMs: ctx.now() };
+    }
+  }
+  const entries = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    const account = targets[i];
+    const entry = await runAccount(ctx, account, options);
+    entries.push(entry);
+    account.lastRun = {
+      date: entry.beijingDate,
+      at: entry.at,
+      trigger,
+      result: entry.result,
+      message: entry.message,
+      growth: entry.growth,
+      tasks: entry.tasks,
+    };
+    account.updatedAt = isoNow(ctx.now());
+    // 多账号之间留一点间隔，避免同一秒扎堆打上游
+    if (i < targets.length - 1 && options.accountGapMs !== 0) {
+      await sleep(options.accountGapMs ?? (2000 + Math.floor(Math.random() * 3000)));
+    }
+  }
+  if (targets.length) await putAccounts(ctx, accounts);
+  const summary = {
+    total: entries.length,
+    success: entries.filter((e) => e.result === 'success' || e.result === 'already_done').length,
+    partial: entries.filter((e) => e.result === 'partial').length,
+    failed: entries.filter((e) => e.result === 'failed').length,
+    skipped: entries.filter((e) => e.result === 'skipped').length,
+    growth: entries.reduce((sum, e) => sum + (e.growth || 0), 0),
+  };
+  const logEntry = {
+    id: randomId('run'),
+    at: isoNow(ctx.now()),
+    beijing: beijingParts(ctx.now()).text,
+    trigger,
+    summary,
+    entries,
+  };
+  if (targets.length) await appendLog(ctx, logEntry);
+  return logEntry;
+}

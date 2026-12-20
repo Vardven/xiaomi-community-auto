@@ -1,0 +1,118 @@
+# 小米社区任务自动化（xiaomi-community-auto）
+
+一句话：网页面板里**扫码登录多个小米账号**，每个账号单独设每天的随机执行时段，到点自动完成**小程序签到 + 浏览帖子 + 拔萝卜**拿社区成长值与金币（每日签到因 100% 触发极验人机校验已移除）。**推荐部署在家里 NAS / 常开设备上**：请求走家宽 IP，最像正常用户，风控和封号风险最低；也支持 Cloudflare Workers 部署（机房 IP，风险相对高）。数据只存在你自己的设备/KV 里。
+
+形态参考 [cf-workers-wbdaily](https://github.com/Vardven/cf-workers-wbdaily)（WorkBuddy 每日自动领取积分）：同一套业务代码，NAS 版用 Docker + 本地文件存储，Cloudflare 版用单 Worker + 1 个 KV + Cron 轮询，零构建。
+
+---
+
+![面板截图（演示数据）](docs/panel.jpg?v=2)
+
+## ✨ 它能做什么
+
+| 功能 | 说明 |
+| --- | --- |
+| 📷 **扫码添加账号** | 面板点「扫码添加账号」，用小米手机扫码确认即可；可添加多个（上限 20），同一账号重复扫码只更新凭据不重复添加 |
+| ⏰ **每账号随机时段** | 24 个整点时段可选，每天在所选小时内随机一个分钟执行、账号间互不扎堆，不定点打卡更像真人 |
+| ✅ **每日任务** | 微信小程序签到（额外成长值）、浏览帖子超过 10 秒（真实取帖、打开详情、停留 12~15 秒再上报）、拔萝卜领金币；每日签到因 100% 触发极验人机校验已移除 |
+| 🔁 **失败自动重试** | Cron 每 5 分钟轮询，到点后 60 分钟窗口内执行；失败重试（每天最多 4 次自动尝试、间隔 ≥10 分钟），全部完成当天不再重复 |
+| 📊 **状态与日志** | 卡片显示成长值、今日完成状态、上次执行明细；执行记录保留最近 30 次，可展开看逐任务结果 |
+| 🔐 **凭据保护** | 面板管理员密码（PBKDF2 哈希）+ 登录失败退避；设置 `DATA_KEY` 后小米凭据以 AES-256-GCM 加密存 KV |
+| 📥 **手动导入备选** | 扫码通道被风控时，可手动填 `userId` + `passToken` 导入 |
+
+## 🚀 部署方式一：NAS / 服务器 Docker（推荐）
+
+家里 NAS（群晖、威联通、飞牛、绿联等支持 Docker 的都行）或任意常开设备：
+
+```bash
+git clone https://github.com/Vardven/xiaomi-community-auto.git
+cd xiaomi-community-auto
+# 改 docker-compose.yml 里的 DATA_KEY 和 SETUP_TOKEN 为随机字符串
+docker compose up -d --build
+```
+
+打开 `http://NAS的IP:8787` → 输入部署令牌设置管理员密码 → 扫码添加小米账号。数据存在 `./data` 目录，备份这个目录即可。局域网 http 访问时 `COOKIE_SECURE=false`（compose 默认）；套了 https 反向代理再改 `true`。**不要把 8787 端口直接暴露到公网**，外网访问请走 VPN / 内网穿透并设强密码。
+
+没有 Docker 的设备（旧 NAS、路由器、树莓派）装 Node 20+ 后直接跑：
+
+```bash
+DATA_KEY=随机字符串 SETUP_TOKEN=随机字符串 node server/server.mjs
+```
+
+## 🚀 部署方式二：Cloudflare Workers 一键部署
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Vardven/xiaomi-community-auto)
+
+1. 点上方按钮，按提示确认资源：Cloudflare 会**自动创建 KV 并绑定**，同时把代码 clone 到你自己的 GitHub；
+2. 填 `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化你的面板；
+3. 填 `DATA_KEY`（强烈建议）：任意随机字符串，设置后小米账号凭据加密存 KV。**设置后不要更改**，改了旧凭据解不开、需重新扫码；
+4. 部署完成打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 扫码添加小米账号。
+
+手动部署：
+
+```bash
+npm install
+npx wrangler kv namespace create MI_KV   # 把输出的 id 填进 wrangler.toml
+npx wrangler secret put SETUP_TOKEN
+npx wrangler secret put DATA_KEY
+npm run deploy
+```
+
+## 📖 使用说明
+
+1. **添加账号**：面板「扫码添加账号」→ 可先填备注名和每天执行时间 → 生成二维码 → 小米手机「设置 > 小米账号」扫码（或小米社区 App 扫一扫）→ 手机上确认登录。添加成功后卡片会显示社区昵称和成长值。
+2. **设时间**：卡片上改时间/任务开关/启用状态，改完自动保存、即时生效。时间是北京时间。
+3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
+4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
+
+## ⚠️ 必须知道的限制
+
+- **为什么没有每日签到**：小米社区每日签到接口要求行为校验 token，实测无论自动请求还是手动签到，**100% 触发极验人机校验**（点选验证码），且验证页只能在小米社区 App 内嵌 WebView 里打开，桌面浏览器无法完成。本项目不做打码、不绕过人机校验，为避免反复触发风控增加封号风险，**主动移除了每日签到功能**，只保留不触发校验的小程序签到、浏览帖子、拔萝卜。每日签到的成长值请在 App 里手动点一次验证码领取。
+- **欢迎 PR 每日签到的合规实现**：如果你有不绕过人机校验、不接打码平台的签到方案（例如风控放行率更高的请求口径、或让用户本人在面板内完成验证的交互流程），非常欢迎提 PR，一起把每日签到补回来。
+- **出口 IP 风控**：部署在哪就走哪的 IP。家宽 IP（NAS 版）最稳；Cloudflare/服务器机房 IP 更容易被小米限流或校验。扫码失败可稍后重试，或用手动导入；任务失败原因会原样写进日志。
+- **passToken 等同账号凭据**：它存在你自己的 KV 里（设了 `DATA_KEY` 则加密）。不要把面板域名 + 管理员密码发给别人，不要把 KV 导出文件发到公开场合。passToken 失效时重新扫码即可，程序也会在 SSO 跳转时自动同步小米滚动续期的新 passToken。
+- **接口可能变化**：小米社区接口为 App/H5 实际调用的非公开接口，小米调整后可能失效，届时看日志里的上游 message 排查。
+
+## ❓ 常见问题
+
+**扫码后一直等待 / 二维码过期**
+二维码 5 分钟有效，过期重新生成。确认手机上点了「允许登录」。若生成二维码就失败，多半是出口 IP 被风控，稍后再试或手动导入。
+
+**为什么没有每日签到**
+见上方限制：实测 100% 触发极验人机校验且无法在浏览器完成，为防封号主动移除。欢迎 PR 合规实现。
+
+**到点了没执行**
+确认卡片「启用定时」开着、时间是北京时间；看执行记录和 `npx wrangler tail` 的 `cron_tick` 日志（`dueAccounts` 为 0 说明这一轮没有账号到点）。注意重试窗口是设定时间后 60 分钟，窗口外不再补跑，可手动执行。
+
+**账号显示凭据不可用**
+多半是 `DATA_KEY` 被改过/删了。恢复原 `DATA_KEY`，或删除账号重新扫码。
+
+**忘记管理员密码**
+删除 KV 里的 `config:auth` 键后重新打开面板设置（账号和日志保留；但若同时被别人抢先设置，对方就能接管面板，所以 `SETUP_TOKEN` 要留好）。彻底重置则删掉整个 KV 命名空间。
+
+## 🔧 技术细节
+
+```
+浏览器面板 ──HTTP──▶ Worker ──/api/*──▶ 鉴权(Cookie) ──▶ 业务 ──▶ KV(MI_KV)
+                        │                                    └─▶ account.xiaomi.com（扫码长轮询）
+                        │                                    └─▶ api.vip.miui.com（社区任务）
+                        │                                    └─▶ verify.sec.xiaomi.com（签到行为校验）
+Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与手动执行同一条 run 路径
+```
+
+- 扫码：`account.xiaomi.com/longPolling/loginUrl` 下发二维码 PNG 与长轮询地址，服务端代理图片、长轮询状态，成功后拿到 `userId`/`passToken`，再走社区 App SSO 换 `miui_vip_ph` 会话 Cookie。
+- 任务：先拉每日任务列表，只跑未完成的；签到带行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现）；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
+- 调度：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路，对抗 Cloudflare cron 分钟级漂移；绝大多数轮询只读 1 次 KV。
+- 测试：`npm test`（调度、加密存储、任务编排、扫码添加全流程均为模拟上游的单测）。
+
+## 免责声明
+
+本项目仅供个人学习与技术研究使用，请在下载后 24 小时内删除。使用脚本自动完成社区任务可能违反小米社区相关规则，存在账号被限制、成长值清零等风险，一切后果由使用者自行承担。作者不对使用本项目造成的任何损失负责。
+
+## 开源协议
+
+本项目采用 [CC BY-NC-SA 4.0](LICENSE) 协议开源：**不允许商用**；二次开发或分发须显著署名原作者 **Vardven** 并链回原仓库，衍生作品须采用相同协议。
+
+## ⭐ Star 趋势
+
+[![Star History Chart](https://star-history.dera.page/svg?repos=Vardven/xiaomi-community-auto)](https://star-history.dera.page/#Vardven/xiaomi-community-auto)

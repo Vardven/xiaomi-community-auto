@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>小米社区每日任务</title>
+  <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css?v=20261216h">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">米</div>
+        <div>
+          <h1>小米社区每日任务</h1>
+          <p id="beijingClock" class="muted">北京时间 --:--</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="runAllBtn" class="btn btn-primary" hidden>立即全部执行</button>
+        <button id="logoutBtn" class="btn btn-ghost" hidden>退出</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- 初始化 / 登录 -->
+      <section id="authView" class="card auth-card" hidden>
+        <h2 id="authTitle">设置管理员密码</h2>
+        <p id="authHint" class="muted"></p>
+        <form id="authForm">
+          <label id="setupTokenRow" hidden>
+            部署令牌 SETUP_TOKEN
+            <input id="setupTokenInput" type="password" autocomplete="off" placeholder="部署时填写的随机字符串">
+          </label>
+          <label>
+            管理员密码
+            <input id="passwordInput" type="password" autocomplete="current-password" placeholder="至少 8 位" required>
+          </label>
+          <button class="btn btn-primary btn-block" type="submit" id="authSubmit">进入面板</button>
+          <p id="authError" class="error" role="alert"></p>
+        </form>
+      </section>
+
+      <!-- 主面板 -->
+      <section id="mainView" hidden>
+        <div id="dataKeyBanner" class="banner" hidden>
+          未设置 <code>DATA_KEY</code>：小米账号凭据以明文存在你的 KV 里。
+          建议在 Cloudflare 后台给 Worker 添加 Secret <code>DATA_KEY</code>（任意随机字符串），之后保存的凭据会加密存储。
+        </div>
+
+        <div class="section-head">
+          <h2>小米账号 <span id="accountCount" class="muted"></span></h2>
+          <div class="section-actions">
+            <button id="importBtn" class="btn btn-ghost">手动导入</button>
+            <button id="addBtn" class="btn btn-primary">＋ 扫码添加账号</button>
+          </div>
+        </div>
+
+        <div id="emptyState" class="card empty" hidden>
+          <p>还没有账号。点「扫码添加账号」，用小米手机扫码登录即可，可以添加多个。</p>
+          <p class="muted">每个账号可单独设置每天的执行时间（北京时间）和要做的任务，到点自动签到 + 浏览帖子拿成长值。</p>
+        </div>
+
+        <div id="accountList" class="account-list"></div>
+
+        <div class="section-head">
+          <h2>执行记录</h2>
+          <button id="refreshLogsBtn" class="btn btn-ghost">刷新</button>
+        </div>
+        <div id="logList" class="log-list"></div>
+
+        <div class="section-head">
+          <h2>设置</h2>
+        </div>
+        <div class="card">
+          <form id="passwordForm" class="inline-form">
+            <label>当前密码 <input id="currentPassword" type="password" autocomplete="current-password" required></label>
+            <label>新密码 <input id="nextPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+            <button class="btn" type="submit">修改管理员密码</button>
+          </form>
+          <p class="muted small">
+            定时规则：Cron 每 5 分钟检查一次；账号到设定时间后 60 分钟内执行，失败自动重试（每天最多 4 次自动尝试，间隔至少 10 分钟），全部完成当天不再重复跑。
+            浏览帖子任务会真实等待 10 秒以上再上报。签到若触发小米人机校验，本轮会如实报错并等待重试，不做打码。
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="muted small">
+      数据只存在你自己的 Cloudflare KV 里 · 仅供个人学习与自用，账号风险自负
+    </footer>
+  </div>
+
+  <!-- 扫码弹窗 -->
+  <div id="qrModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>扫码添加小米账号</h3>
+        <button class="btn btn-ghost" data-close="qrModal">关闭</button>
+      </div>
+      <label>账号备注名（可选）
+        <input id="qrName" type="text" placeholder="留空自动用社区昵称">
+      </label>
+      <label>每天随机执行时段（北京时间）
+        <select id="qrTime"></select>
+      </label>
+      <div class="qr-box">
+        <img id="qrImage" alt="小米账号登录二维码" width="240" height="240" hidden>
+        <p id="qrStatus" class="muted">点下方按钮生成二维码</p>
+      </div>
+      <p class="muted small">用小米手机「设置 &gt; 小米账号」扫码，或小米社区 App 扫一扫，并在手机上确认登录。二维码 5 分钟有效。</p>
+      <button id="qrStartBtn" class="btn btn-primary btn-block">生成二维码</button>
+    </div>
+  </div>
+
+  <!-- 手动导入弹窗 -->
+  <div id="importModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>手动导入账号</h3>
+        <button class="btn btn-ghost" data-close="importModal">关闭</button>
+      </div>
+      <p class="muted small">
+        扫码通道不可用时的备选：浏览器登录 account.xiaomi.com 后，从 Cookie 里取
+        <code>userId</code> 与 <code>passToken</code> 填到这里。passToken 等同账号凭据，不要发给任何人。
+      </p>
+      <label>备注名（可选）<input id="importName" type="text"></label>
+      <label>userId<input id="importUserId" type="text" autocomplete="off"></label>
+      <label>passToken<input id="importPassToken" type="password" autocomplete="off"></label>
+      <label>每天随机执行时段（北京时间）<select id="importTime"></select></label>
+      <button id="importSubmit" class="btn btn-primary btn-block">导入</button>
+      <p id="importError" class="error" role="alert"></p>
+    </div>
+  </div>
+
+  <!-- 微信绑定弹窗 -->
+  <div id="wxModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>绑定微信（小程序签到）</h3>
+        <button class="btn btn-ghost" data-close="wxModal">关闭</button>
+      </div>
+      <p class="muted small">
+        小程序签到要求小米账号与微信绑定。绑定只能在微信里完成（网站无法生成小米小程序的扫码登录码），按下面做一次即可：
+      </p>
+      <ol class="muted small" style="line-height:1.9;padding-left:20px">
+        <li>打开微信，搜索「小米社区」小程序并进入</li>
+        <li>在小程序里登录/绑定这个小米账号（<span id="wxAccountName"></span>）</li>
+        <li>回到这里点「已绑定，检测并签到」</li>
+      </ol>
+      <button id="wxCheckBtn" class="btn btn-primary btn-block">已绑定，检测并签到</button>
+      <p id="wxCheckResult" class="muted small" role="alert"></p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js?v=20261216h"></script>
+</body>
+</html>
