@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261221b">
+  <link rel="stylesheet" href="/styles.css?v=20261221c">
 </head>
 <body>
   <div id="app" class="app">
@@ -83,9 +83,26 @@
         </div><!-- /账号概览 -->
 
         <div id="view-logs" class="view" hidden>
-        <div class="section-head">
-          <h1 class="page-title">执行记录</h1>
-          <button id="refreshLogsBtn" class="btn btn-ghost">刷新</button>
+        <div class="section-head logs-head">
+          <div>
+            <h1 class="page-title">执行记录</h1>
+            <p class="muted small" id="logsSummary"></p>
+          </div>
+          <div class="logs-tools">
+            <div class="segmented" id="logFilter">
+              <button class="seg active" data-filter="all" type="button">全部</button>
+              <button class="seg" data-filter="failed" type="button">仅失败</button>
+            </div>
+            <label class="search-box">
+              <span aria-hidden="true">⌕</span>
+              <input id="logSearch" type="search" placeholder="搜索账号名 / 编号 / 内容" autocomplete="off">
+            </label>
+            <button id="refreshLogsBtn" class="btn btn-ghost">刷新</button>
+            <button id="clearLogsBtn" class="btn btn-ghost btn-danger">清空记录</button>
+          </div>
+        </div>
+        <div class="section-head logs-subhead">
+          <h2>最近执行 <span id="logShownCount" class="muted"></span></h2>
         </div>
         <div id="logList" class="log-list"></div>
         </div><!-- /执行记录 -->
@@ -246,6 +263,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261221b"></script>
+  <script src="/app.js?v=20261221c"></script>
 </body>
 </html>

@@ -146,6 +146,11 @@ export async function appendLog(ctx, entry) {
   await putJson(ctx, KEYS.logs, logs.slice(0, ctx.logLimit || MAX_LOGS));
 }
 
+/** 面板删除/清空执行记录后写回；只在删除场景使用，不会增加条数。 */
+export async function putLogs(ctx, logs) {
+  await putJson(ctx, KEYS.logs, (Array.isArray(logs) ? logs : []).slice(0, ctx.logLimit || MAX_LOGS));
+}
+
 export async function putQrSession(ctx, id, session) {
   await putJson(ctx, `qr:${id}`, session, { expirationTtl: 360 });
 }

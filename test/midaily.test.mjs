@@ -1176,3 +1176,95 @@ test('面板结构：左侧分类导航与右侧视图一一对应，DOM 引用�
   assert.match(js, /function switchView\(/);
   assert.match(js, /function initNav\(/);
 });
+
+test('执行记录 API：清空、单条删除、鉴权与非法编号', async () => {
+  const kv = memKv();
+  const env = { MI_KV: kv, SETUP_TOKEN: 'setup-secret', PBKDF2_ITERATIONS: '1000' };
+  const call = async (method, p, cookie = null) => {
+    const ctx = createContext(env, async () => jsonResponse({}));
+    const request = new Request(`https://panel.example${p}`, {
+      method, headers: cookie ? { cookie } : {},
+    });
+    try {
+      const response = await handleApi(ctx, request, new URL(request.url));
+      return { status: response.status, body: await response.json(), headers: response.headers };
+    } catch (err) {
+      return {
+        status: err.status || 400,
+        body: { ok: false, error: { code: err.code, message: err.message } },
+        headers: new Headers(),
+      };
+    }
+  };
+
+  // 未初始化、未登录都不能删除
+  const denied = await call('DELETE', '/api/logs');
+  assert.equal(denied.body.ok, false);
+  assert.equal(denied.body.error.code, 'CONFLICT');
+  assert.equal(kv.map.has('logs'), false);
+
+  // 初始化取得会话
+  const setupCtx = createContext(env, async () => jsonResponse({}));
+  const setupReq = new Request('https://panel.example/api/setup', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'password123', setupToken: 'setup-secret' }),
+  });
+  const setupRes = await handleApi(setupCtx, setupReq, new URL(setupReq.url));
+  const cookie = setupRes.headers.get('set-cookie').split(';')[0];
+  const unauth = await call('DELETE', '/api/logs');
+  assert.equal(unauth.body.ok, false);
+  assert.equal(unauth.body.error.code, 'UNAUTHORIZED');
+
+  // 造三条记录（appendLog 为倒序插入）
+  const writeCtx = createContext(env, async () => jsonResponse({}));
+  for (let i = 0; i < 3; i += 1) {
+    await appendLog(writeCtx, {
+      id: `run_${i}`, at: '2026-12-20T17:00:00.000Z', beijing: '12/21 01:00', trigger: 'cron',
+      summary: { total: 1, success: i === 1 ? 0 : 1, failed: i === 1 ? 1 : 0 },
+      entries: [{ name: `账号${i}`, message: i === 1 ? '签到失败' : '成功', result: i === 1 ? 'failed' : 'success', tasks: [] }],
+    });
+  }
+  assert.deepEqual((await getLogs(writeCtx)).map((l) => l.id), ['run_2', 'run_1', 'run_0']);
+
+  const got = await call('GET', '/api/logs', cookie);
+  assert.equal(got.body.data.logs.length, 3);
+
+  // 单条删除保留其余顺序
+  const one = await call('DELETE', '/api/logs/run_1', cookie);
+  assert.equal(one.body.ok, true);
+  assert.equal(one.body.data.deleted, 1);
+  assert.deepEqual(one.body.data.logs.map((l) => l.id), ['run_2', 'run_0']);
+  assert.deepEqual((await getLogs(writeCtx)).map((l) => l.id), ['run_2', 'run_0']);
+
+  // 不存在的编号 / 非法编号
+  const missing = await call('DELETE', '/api/logs/run_404', cookie);
+  assert.equal(missing.body.ok, false);
+  assert.equal(missing.body.error.code, 'NOT_FOUND');
+  const bad = await call('DELETE', `/api/logs/${'x'.repeat(200)}`, cookie);
+  assert.equal(bad.body.error.code, 'BAD_REQUEST');
+
+  // 清空
+  const cleared = await call('DELETE', '/api/logs', cookie);
+  assert.equal(cleared.body.ok, true);
+  assert.equal(cleared.body.data.deleted, 2);
+  assert.deepEqual(cleared.body.data.logs, []);
+  assert.equal(kv.map.get('logs'), '[]');
+  const after = await call('GET', '/api/logs', cookie);
+  assert.deepEqual(after.body.data.logs, []);
+});
+
+test('面板结构：执行记录具备搜索、筛选与删除控件', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const html = readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  for (const id of ['logSearch', 'logFilter', 'clearLogsBtn', 'logsSummary', 'logShownCount', 'refreshLogsBtn']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(html, /data-filter="failed"/);
+  assert.match(js, /function renderLogs\(/);
+  assert.match(js, /function logSearchText\(/);
+  assert.match(js, /function isFailedLog\(/);
+  assert.match(js, /async function deleteLog\(/);
+  assert.match(js, /async function clearLogs\(/);
+  assert.match(js, /\/api\/logs\//);
+});

@@ -8,7 +8,7 @@ import {
 import { runAccounts } from './run.js';
 import {
   MAX_ACCOUNTS, deleteQrSession, getAccounts, getAuth, getLoginGuard, getLogs,
-  getQrSession, putAccounts, putAuth, putLoginGuard, putQrSession,
+  getQrSession, putAccounts, putAuth, putLoginGuard, putLogs, putQrSession,
 } from './store.js';
 import {
   adoptCookies, buildCheckinVerifyRequest, doWxCheckin, exchangeCommunityCookies, fetchDailyTasks, fetchProfile,
@@ -340,6 +340,22 @@ export async function handleApi(ctx, request, url) {
 
   if (path === '/api/logs' && method === 'GET') {
     return ok({ logs: await getLogs(ctx) });
+  }
+  if (path === '/api/logs' && method === 'DELETE') {
+    const count = (await getLogs(ctx)).length;
+    await putLogs(ctx, []);
+    return ok({ deleted: count, logs: [] });
+  }
+  const logMatch = path.match(/^\/api\/logs\/([^/]+)$/);
+  if (logMatch && method === 'DELETE') {
+    let id;
+    try { id = decodeURIComponent(logMatch[1]); } catch { id = ''; }
+    if (!id || id.length > 128) throw new AppError('BAD_REQUEST', '执行记录编号无效');
+    const logs = await getLogs(ctx);
+    const next = logs.filter((log) => String(log && log.id || '') !== id);
+    if (next.length === logs.length) throw new AppError('NOT_FOUND', '执行记录不存在或已被删除');
+    await putLogs(ctx, next);
+    return ok({ deleted: 1, id, logs: next });
   }
 
   const accountMatch = path.match(/^\/api\/accounts\/([^/]+)(\/(run|refresh|wxcheck|renew|checkin\/prepare|checkin\/solve))?$/);

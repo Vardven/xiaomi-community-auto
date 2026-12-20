@@ -308,34 +308,118 @@ async function loadAccounts() {
   renderAccounts();
 }
 
+// ---------- 执行记录：搜索 / 筛选 / 删除 ----------
+const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号' };
+let logsData = [];
+let logQuery = '';
+let logFilter = 'all';
+
+function relativeTime(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.floor(Math.max(0, Date.now() - t) / 60000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+
+function logSearchText(log) {
+  const parts = [log.id, log.at, log.beijing, log.trigger, TRIGGER_TEXT[log.trigger] || ''];
+  for (const entry of log.entries || []) {
+    parts.push(entry.name, entry.message, entry.result);
+    for (const task of entry.tasks || []) parts.push(task.label, task.message, task.result);
+  }
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+
+function isFailedLog(log) {
+  const s = log.summary || {};
+  if (Number(s.failed) > 0 || Number(s.partial) > 0) return true;
+  return (log.entries || []).some((entry) => entry.result === 'failed'
+    || (entry.tasks || []).some((task) => task.result === 'failed'));
+}
+
+function renderLogs() {
+  const list = $('logList');
+  const q = logQuery.trim().toLowerCase();
+  const shown = logsData.filter((log) =>
+    (logFilter !== 'failed' || isFailedLog(log)) && (!q || logSearchText(log).includes(q)));
+  $('logShownCount').textContent = `${shown.length} 条`;
+
+  const total = logsData.length;
+  const okRuns = logsData.filter((log) => !isFailedLog(log)).length;
+  const rate = total ? Math.round(okRuns / total * 100) : 100;
+  const latest = logsData[0];
+  const latestAccounts = latest ? (latest.entries || []).length : 0;
+  $('logsSummary').textContent = total
+    ? `最近 ${total} 次执行 · 成功率 ${rate}% · 最近一次涉及 ${latestAccounts} 个账号`
+    : '暂无执行记录';
+
+  if (!shown.length) {
+    list.innerHTML = `<div class="log-empty muted">${total ? '没有符合条件的执行记录' : '暂无执行记录'}</div>`;
+    return;
+  }
+  list.innerHTML = shown.map((log) => {
+    const s = log.summary || {};
+    const detail = (log.entries || []).map((entry) => {
+      const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
+      return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
+    }).join('\n');
+    const failed = isFailedLog(log);
+    const bits = [`成功 ${s.success || 0}/${s.total || 0}`];
+    if (s.partial) bits.push(`部分 ${s.partial}`);
+    if (s.failed) bits.push(`失败 ${s.failed}`);
+    if (s.growth) bits.push(`成长值 +${s.growth}`);
+    return `<div class="log-item" data-log-id="${esc(log.id || '')}">
+      <details>
+        <summary>
+          <span class="log-when"><b>${esc(log.beijing || beijingText(log.at))}</b><small>${esc(relativeTime(log.at))}</small></span>
+          <span class="badge ${failed ? 'badge-bad' : 'badge-ok'}">${esc(TRIGGER_TEXT[log.trigger] || log.trigger || '执行')}</span>
+          <span class="log-result${failed ? ' is-failed' : ''}">${esc(bits.join(' · '))}</span>
+          <span class="log-arrow" aria-hidden="true">›</span>
+        </summary>
+        <div class="detail">${esc(detail)}</div>
+      </details>
+      <button class="log-del" type="button" data-del-id="${esc(log.id || '')}" title="删除这条记录" aria-label="删除这条记录">×</button>
+    </div>`;
+  }).join('');
+}
+
 async function loadLogs() {
   try {
     const data = await api('/api/logs');
-    $('navLogCount').textContent = String(data.logs.length);
-    if (!data.logs.length) {
-      $('logList').innerHTML = '<div class="log-item muted">暂无执行记录</div>';
-      return;
-    }
-    const triggerText = { cron: '定时', manual: '手动全部', single: '手动单账号' };
-    $('logList').innerHTML = data.logs.map((log) => {
-      const s = log.summary || {};
-      const detail = (log.entries || []).map((entry) => {
-        const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
-        return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
-      }).join('\n');
-      return `<div class="log-item">
-        <details>
-          <summary>${esc(log.beijing)} · ${esc(triggerText[log.trigger] || log.trigger)}
-            · 成功 ${s.success || 0}/${s.total || 0}${s.partial ? ` · 部分 ${s.partial}` : ''}${s.failed ? ` · 失败 ${s.failed}` : ''}
-            ${s.growth ? ` · 成长值 +${s.growth}` : ''}</summary>
-          <div class="detail">${esc(detail)}</div>
-        </details>
-      </div>`;
-    }).join('');
+    logsData = Array.isArray(data.logs) ? data.logs : [];
+    $('navLogCount').textContent = String(logsData.length);
+    renderLogs();
   } catch (err) {
     $('navLogCount').textContent = '0';
-    $('logList').innerHTML = `<div class="log-item error">${esc(err.message)}</div>`;
+    $('logList').innerHTML = `<div class="log-empty error">${esc(err.message)}</div>`;
   }
+}
+
+async function deleteLog(id) {
+  if (!id) return;
+  try {
+    await api(`/api/logs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    logsData = logsData.filter((log) => String(log.id) !== id);
+    $('navLogCount').textContent = String(logsData.length);
+    renderLogs();
+    toast('已删除该条执行记录');
+  } catch (err) { toast(err.message); }
+}
+
+async function clearLogs() {
+  if (!logsData.length) { toast('没有可清空的记录'); return; }
+  if (!confirm(`确定清空全部 ${logsData.length} 条执行记录吗？此操作不可恢复。`)) return;
+  try {
+    await api('/api/logs', { method: 'DELETE' });
+    logsData = [];
+    $('navLogCount').textContent = '0';
+    renderLogs();
+    toast('执行记录已清空');
+  } catch (err) { toast(err.message); }
 }
 
 // ---------- 扫码 ----------
@@ -593,6 +677,24 @@ $('addBtn').addEventListener('click', () => openModal('qrModal'));
 $('importBtn').addEventListener('click', () => openModal('importModal'));
 $('qrStartBtn').addEventListener('click', startQr);
 $('refreshLogsBtn').addEventListener('click', loadLogs);
+$('logSearch').addEventListener('input', (event) => {
+  logQuery = event.target.value;
+  renderLogs();
+});
+$('logFilter').addEventListener('click', (event) => {
+  const btn = event.target.closest('.seg');
+  if (!btn) return;
+  logFilter = btn.dataset.filter === 'failed' ? 'failed' : 'all';
+  $('logFilter').querySelectorAll('.seg').forEach((item) => item.classList.toggle('active', item === btn));
+  renderLogs();
+});
+$('clearLogsBtn').addEventListener('click', clearLogs);
+$('logList').addEventListener('click', (event) => {
+  const btn = event.target.closest('.log-del');
+  if (!btn) return;
+  event.preventDefault();
+  deleteLog(btn.dataset.delId);
+});
 document.querySelectorAll('[data-close]').forEach((btn) => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
 });
