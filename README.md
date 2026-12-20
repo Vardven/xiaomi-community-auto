@@ -69,7 +69,7 @@ npm run deploy
 2. **设时间**：卡片上改时间/任务开关/启用状态，改完自动保存、即时生效。时间是北京时间。任务开关里「每日签到」默认开启；不想用打码可单独关掉。
 3. **先手动试一次**：点卡片「立即执行」，看明细确认签到和浏览都成功，再交给定时。
 4. **看日志**：执行记录里能看到每次是定时还是手动、每个任务成功/失败及上游返回的原因。
-5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。
+5. **配置打码**：Cloudflare 部署执行 `npx wrangler secret put CAPTCHA_API_KEY`；Docker 版改 `docker-compose.yml` 的 `CAPTCHA_API_KEY`。打码延迟默认随机 2~3 秒，可用 `CAPTCHA_DELAY_MIN_MS` / `CAPTCHA_DELAY_MAX_MS` 调整。2Captcha 新版接口默认走 `https://api.2captcha.com`，旧的 `https://2captcha.com` 配置会自动归一。
 6. **可选：自建打码（不花钱）**：设 `CAPTCHA_PROVIDER=selfhosted`，`CAPTCHA_API_BASE` 填自建极验求解服务地址（如 `http://服务器IP:8880`），`CAPTCHA_API_KEY` 填该服务的访问令牌（请求头 `X-Auth-Token`）。自建服务实现 `POST /solve`，请求体 `{gt, challenge, pageUrl, userAgent}`，返回 `{success, challenge, validate, seccode}`。小米签到触发的是极验「按顺序点选图标」题型（GeeTest v3 click），服务端需支持该题型（如 `bili_ticket_gt_python` 的 `ClickPy`）。默认 `CAPTCHA_PROVIDER=2captcha`。
 
 ## ⚠️ 必须知道的限制
@@ -91,6 +91,9 @@ npm run deploy
 **每日签到打码失败 / 验证失败**
 看执行记录里的 `captchaStage`（`solve` 是 2Captcha 识别阶段，`verify` 是提交验证 token 阶段）和上游 message。先确认 2Captcha 余额和 Key 正确；若持续失败，可稍后重试或暂时关闭「每日签到」开关。
 
+**打码平台返回 HTTP 403 error code: 1003**
+通常是 Worker 访问旧的 `https://2captcha.com` 被 Cloudflare 边缘拦截。新版默认使用 `https://api.2captcha.com`，并会把 `CAPTCHA_API_BASE=https://2captcha.com` 自动归一；若仍失败，检查 `CAPTCHA_API_BASE` 是否被设成了其他自定义地址。
+
 **到点了没执行**
 确认卡片「启用定时」开着、时间是北京时间；看执行记录和 `npx wrangler tail` 的 `cron_tick` 日志（`dueAccounts` 为 0 说明这一轮没有账号到点）。注意重试窗口是设定时间后 60 分钟，窗口外不再补跑，可手动执行。
 
@@ -107,7 +110,7 @@ npm run deploy
                         │                                    └─▶ account.xiaomi.com（扫码长轮询）
                         │                                    └─▶ api.vip.miui.com（社区任务）
                         │                                    └─▶ verify.sec.xiaomi.com（签到行为校验）
-                        │                                    └─▶ 2captcha.com（极验 / reCAPTCHA 识别）
+                        │                                    └─▶ api.2captcha.com（极验 / reCAPTCHA 识别）
 Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与手动执行同一条 run 路径
 ```
 

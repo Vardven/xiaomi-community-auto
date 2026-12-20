@@ -288,6 +288,47 @@ test('极验打码：默认延迟 2~3 秒', () => {
   assert.equal(config.delayMaxMs, 3000);
 });
 
+test('打码平台：默认 api.2captcha.com，旧 2captcha.com 配置自动归一', () => {
+  assert.equal(captchaConfig({ env: {} }).apiBase, 'https://api.2captcha.com');
+  assert.equal(captchaConfig({ env: { CAPTCHA_API_BASE: 'https://2captcha.com/' } }).apiBase, 'https://api.2captcha.com');
+  assert.equal(captchaConfig({ env: { CAPTCHA_API_BASE: 'https://www.2captcha.com/' } }).apiBase, 'https://api.2captcha.com');
+  assert.equal(captchaConfig({ env: { CAPTCHA_API_BASE: 'https://solver.example/' } }).apiBase, 'https://solver.example');
+});
+
+test('打码平台：api.2captcha.com 被 403/1003 拦截时回退到 2captcha.com', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u === 'https://api.2captcha.com/createTask') {
+      return new Response('error code: 1003', { status: 403, headers: { 'content-type': 'text/plain' } });
+    }
+    if (u === 'https://2captcha.com/createTask') return jsonResponse({ errorId: 0, taskId: 'task-fb' });
+    if (u === 'https://2captcha.com/getTaskResult') {
+      return jsonResponse({ errorId: 0, status: 'ready', solution: { gRecaptchaResponse: 'token-fb' } });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_API_KEY: 'key-fb',
+    CAPTCHA_POLL_INTERVAL_MS: '100',
+    CAPTCHA_DELAY_MIN_MS: '0',
+    CAPTCHA_DELAY_MAX_MS: '0',
+  }, fetchImpl);
+  const token = await solveRecaptchaEnterprise(ctx, {
+    siteKey: 'site-fb',
+    pageUrl: 'https://verify.sec.xiaomi.com/page',
+    userAgent: 'UA-FB',
+  });
+  assert.equal(token, 'token-fb');
+  assert.deepEqual(calls, [
+    'https://api.2captcha.com/createTask',
+    'https://2captcha.com/createTask',
+    'https://2captcha.com/getTaskResult',
+  ]);
+});
+
 test('极验打码：2Captcha createTask、轮询并解析 validate/seccode', async () => {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
@@ -331,6 +372,8 @@ test('极验打码：2Captcha createTask、轮询并解析 validate/seccode', as
   });
   assert.deepEqual(solution, { challenge: 'ch-1', validate: 'val-1', seccode: 'val-1|jordan' });
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].init.headers.accept, 'application/json');
+  assert.match(calls[0].init.headers['user-agent'], /Chrome/);
 });
 
 test('reCAPTCHA Enterprise：2Captcha 解析 gRecaptchaResponse', async () => {
