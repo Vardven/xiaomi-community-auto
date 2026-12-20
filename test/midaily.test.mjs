@@ -11,7 +11,7 @@ import { accountsDueAt } from '../src/schedule.js';
 import worker from '../src/index.js';
 import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from '../src/settings.js';
 import { appendLog, createContext, getAccounts, getLogs, putAccounts } from '../src/store.js';
-import { AppError, beijingParts, fail, parseTime } from '../src/util.js';
+import { AppError, beijingParts, CREDENTIAL_RENEW_MS, fail, parseTime } from '../src/util.js';
 import {
   buildVerifyPayload, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
 } from '../src/xiaomi.js';
@@ -1271,4 +1271,69 @@ test('面板结构：执行记录具备搜索、筛选与删除控件', () => {
   assert.match(js, /async function deleteLog\(/);
   assert.match(js, /async function clearLogs\(/);
   assert.match(js, /\/api\/logs\//);
+});
+
+// ---------- 账号凭据到期时间 ----------
+test('账号接口下发凭据到期时间（上次续期 + 7 天），且不泄露凭据', async () => {
+  const kv = memKv();
+  const env = { MI_KV: kv, SETUP_TOKEN: 'setup-secret', PBKDF2_ITERATIONS: '1000' };
+  const call = async (method, p, body, cookie) => {
+    const ctx = createContext(env, async () => jsonResponse({}));
+    const request = new Request(`https://panel.example${p}`, {
+      method,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(cookie ? { cookie } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let response;
+    try { response = await handleApi(ctx, request, new URL(request.url)); }
+    catch (err) { response = err instanceof AppError ? fail(err.code, err.message) : fail('INTERNAL', 'x'); }
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
+  };
+  const setup = await call('POST', '/api/setup', { password: 'password123', setupToken: 'setup-secret' });
+  const cookie = setup.cookie.split(';')[0];
+
+  const refreshed = '2026-12-20T10:00:00.000Z';
+  await putAccounts(createContext(env), [
+    {
+      id: 'acc_a', name: 'A', userId: '1', passToken: 'pt-secret-a',
+      passTokenRefreshedAt: refreshed, enabled: true, tasks: {}, profile: {},
+    },
+    {
+      id: 'acc_b', name: 'B', userId: '2', passToken: 'pt-secret-b',
+      enabled: true, tasks: {}, profile: {},
+    },
+  ]);
+
+  const res = await call('GET', '/api/accounts', null, cookie);
+  assert.equal(res.data.ok, true);
+  const [a, b] = res.data.data.accounts;
+  assert.equal(a.credentialRefreshedAt, refreshed);
+  assert.equal(a.credentialDueAt, '2026-12-27T10:00:00.000Z');
+  assert.equal(Date.parse(a.credentialDueAt) - Date.parse(a.credentialRefreshedAt), CREDENTIAL_RENEW_MS);
+  assert.equal(b.credentialRefreshedAt, '');
+  assert.equal(b.credentialDueAt, '', '旧账号无续期时间应返回空值');
+  assert.ok(!JSON.stringify(res.data).includes('pt-secret'), '不得下发 passToken 明文');
+  assert.equal(CREDENTIAL_RENEW_MS, 7 * 24 * 3600 * 1000);
+});
+
+test('面板结构：账号卡片展示凭据到期时间并高亮待续期', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const css = readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  const run = readFileSync(path.join(root, 'src/run.js'), 'utf8');
+  assert.match(js, /function credentialState\(/);
+  assert.match(js, /function credentialLine\(/);
+  assert.match(js, /凭据有效期至/);
+  assert.match(js, /凭据到期时间：未知/);
+  assert.match(js, /已到期，建议续期/);
+  assert.match(js, /\$\{credentialLine\(account\)\}/);
+  assert.match(js, /need-renew/);
+  assert.match(js, /个凭据待续期/);
+  assert.match(css, /\.cred-row/);
+  assert.match(css, /\.cred-soon/);
+  assert.match(css, /\.renew-btn\.need-renew/);
+  assert.match(run, /CREDENTIAL_RENEW_MS/, '自动续期阈值与到期提示必须共用同一常量');
 });

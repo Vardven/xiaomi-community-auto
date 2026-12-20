@@ -160,3 +160,6 @@ export function maskMiddle(value, keep = 4) {
   if (s.length <= keep * 2) return `${s.slice(0, 2)}***`;
   return `${s.slice(0, keep)}***${s.slice(-keep)}`;
 }
+
+// passToken 滚动续期周期：run.js 的自动续期阈值与面板的到期提示共用同一口径。
+export const CREDENTIAL_RENEW_MS = 7 * 24 * 3600 * 1000;

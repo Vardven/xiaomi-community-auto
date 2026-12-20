@@ -142,11 +142,32 @@ function resultBadge(account) {
   return '<span class="badge">今日待执行</span>';
 }
 
+// 凭据到期：以最近一次滚动续期时间 + 7 天估算，与后端自动续期阈值一致
+function credentialState(account) {
+  const due = Date.parse(account.credentialDueAt || '');
+  if (!Number.isFinite(due)) return { key: 'unknown', needRenew: false, tail: '点「续期」可刷新并重新计时' };
+  const diff = due - Date.now();
+  if (diff <= 0) return { key: 'expired', needRenew: true, tail: '已到期，建议续期' };
+  const days = Math.floor(diff / 86400000);
+  if (days < 1) return { key: 'soon', needRenew: true, tail: `剩余约 ${Math.max(1, Math.ceil(diff / 3600000))} 小时` };
+  return { key: days <= 2 ? 'soon' : 'ok', needRenew: days <= 2, tail: `剩余 ${days} 天` };
+}
+
+function credentialLine(account) {
+  const state = credentialState(account);
+  const when = state.key === 'unknown'
+    ? '凭据到期时间：未知'
+    : `凭据有效期至 ${beijingText(account.credentialDueAt)}`;
+  const title = '按 7 天滚动续期估算；到期后定时任务会自动续期，也可点「续期」立即刷新';
+  return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
+}
+
 function renderAccounts() {
   $('accountCount').textContent = accounts.length ? `（${accounts.length} 个）` : '';
   $('emptyState').hidden = accounts.length > 0;
   $('accountList').innerHTML = accounts.map((account) => {
     const profile = account.profile || {};
+    const cred = credentialState(account);
     const pointText = profile.point !== null && profile.point !== undefined
       ? `成长值 ${esc(profile.point)}${profile.title ? ` · ${esc(profile.title)}` : ''}`
       : '成长值未知（点刷新读取）';
@@ -166,6 +187,7 @@ function renderAccounts() {
         <div class="account-title">
           <div class="name">${esc(account.name)}</div>
           <div class="sub">小米 ID ${esc(account.userIdMasked)} · ${pointText}</div>
+          ${credentialLine(account)}
         </div>
         ${resultBadge(account)}
       </div>
@@ -181,7 +203,7 @@ function renderAccounts() {
           <label><input type="checkbox" class="enabled-input" ${account.enabled ? 'checked' : ''}> 启用定时</label>
         </div>
         <div class="account-actions">
-          <button class="btn renew-btn">续期</button>
+          <button class="btn renew-btn${cred.needRenew ? ' need-renew' : ''}"${cred.needRenew ? ' title="凭据即将到期，建议点此续期"' : ''}>续期</button>
           <button class="btn wx-btn">绑定微信</button>
           <button class="btn refresh-btn">刷新状态</button>
           <button class="btn run-btn">立即执行</button>
@@ -304,7 +326,9 @@ async function loadAccounts() {
   const captchaBanner = $('captchaBanner');
   if (captchaBanner) captchaBanner.hidden = data.captchaConfigured;
   $('navAccountCount').textContent = String(accounts.length);
-  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`;
+  const renewCount = accounts.filter((a) => credentialState(a).needRenew).length;
+  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`
+    + (renewCount ? ` · ${renewCount} 个凭据待续期` : '');
   renderAccounts();
 }
 
