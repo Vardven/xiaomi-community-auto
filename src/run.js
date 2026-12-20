@@ -4,7 +4,7 @@
 
 import { appendLog, getAccounts, putAccounts } from './store.js';
 import { TASK_DEFS, adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile } from './xiaomi.js';
-import { beijingParts, isoNow, randomId, sleep } from './util.js';
+import { beijingParts, CREDENTIAL_RENEW_MS, isoNow, randomId, sleep } from './util.js';
 
 async function ensureCookies(ctx, account) {
   const hasCookies = account.cookies && (account.cookies.miui_vip_ph || account.cookies.miui_vip_a_ph);
@@ -14,7 +14,7 @@ async function ensureCookies(ctx, account) {
   }
   // passToken 靠滚动续期保活：超过 7 天没换过就主动换一次，失败不影响本次任务
   const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
-  if (ctx.now() - refreshedAt > 7 * 24 * 3600 * 1000) {
+  if (ctx.now() - refreshedAt > CREDENTIAL_RENEW_MS) {
     try {
       adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
       return true;
