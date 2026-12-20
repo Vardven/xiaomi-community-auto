@@ -46,3 +46,18 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 #   CAPTCHA_API_BASE 仅 selfhosted 需要，且 Workers 部署必须用域名（不能是裸 IP），在面板配置即可。
 #   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 80000ms）
 #   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，仅 2captcha 直连路径生效）
+
+# Worker Previews（非 main 分支推送时 Workers Builds 自动执行 `npx wrangler preview`）：
+# 预览不继承生产配置，必须在这里单独声明 vars 与绑定；密钥通过
+# `npx wrangler preview base-config secret put ...`（或单个预览的 secret）设置，不写进仓库。
+# 预览 URL 形如 https://<预览名>.<已开启预览的自定义域名>（如 test 分支 → https://test.testmi.708808.xyz）。
+[previews.vars]
+PBKDF2_ITERATIONS = "30000"
+CAPTCHA_DELAY_MIN_MS = "2000"
+CAPTCHA_DELAY_MAX_MS = "3000"
+
+# 预览使用独立的 KV（不是生产 KV，避免测试改动生产数据）。
+# Fork 后若要使用分支预览，请换成你自己 Cloudflare 账号下的 KV id。
+[[previews.kv_namespaces]]
+binding = "MI_KV"
+id = "94ef1d91a0454e12b0bc44f7b16c5033"
