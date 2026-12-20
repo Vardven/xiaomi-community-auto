@@ -1,11 +1,10 @@
-// 极验 GeeTest 打码：支持两种 provider
-// - 2captcha：2Captcha HTTP API（method=geetest）
-//   参考实现：lwh041009/miui-auto-task-2captcha 的 utils/captcha.py。
-//   流程：in.php 提交 gt/challenge/pageurl/userAgent -> 轮询 res.php ->
-//   解析 geetest_validate/geetest_seccode。
+// 人机验证打码：
+// - 2captcha：2Captcha 新版 createTask / getTaskResult API
+//   · GeeTest v3（含 t=7 图标点选）：GeeTestTaskProxyless
+//   · reCAPTCHA v2 Enterprise（t=4/5）：RecaptchaV2EnterpriseTaskProxyless
 // - selfhosted：自建极验求解服务（POST {CAPTCHA_API_BASE}/solve，header X-Auth-Token）
 //   请求体 {gt, challenge, pageUrl, userAgent}，返回 {success, challenge, validate, seccode}。
-// 拿到结果后在验证前等待 2-3 秒，模拟人工操作间隔。
+// 流程：提交任务 -> 轮询结果 -> 等待 2~3 秒模拟人工操作间隔。
 
 import { AppError, sleep } from './util.js';
 
@@ -45,34 +44,6 @@ export function captchaConfig(ctx) {
   };
 }
 
-async function fetchText(ctx, url, init = {}, timeoutMs = 30000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await ctx.fetch(url, { ...init, signal: controller.signal });
-    return { status: response.status, text: await response.text() };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function parse2Captcha(text) {
-  const trimmed = String(text || '').trim();
-  if (!trimmed) return { status: 0, request: '空响应' };
-  if (trimmed.startsWith('{')) {
-    try {
-      const data = JSON.parse(trimmed);
-      return {
-        status: Number(data.status) || 0,
-        request: data.request !== undefined ? data.request : '',
-      };
-    } catch { /* 按纯文本错误继续解析 */ }
-  }
-  if (trimmed.startsWith('OK|')) return { status: 1, request: trimmed.slice(3) };
-  if (trimmed.startsWith('ERROR_')) return { status: 0, request: trimmed };
-  return { status: 0, request: trimmed };
-}
-
 function randomInt(min, max) {
   const lo = Math.ceil(min);
   const hi = Math.floor(max);
@@ -88,6 +59,61 @@ function randomInt(min, max) {
   return lo + (value % span);
 }
 
+async function fetchText(ctx, url, init = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await ctx.fetch(url, { ...init, signal: controller.signal });
+    return { status: response.status, text: await response.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJson(ctx, url, init = {}, timeoutMs = 30000) {
+  const { status, text } = await fetchText(ctx, url, init, timeoutMs);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`打码平台返回非 JSON（HTTP ${status}）：${String(text).slice(0, 160)}`);
+  }
+  return { status, data };
+}
+
+async function createTask(ctx, config, task) {
+  const { status, data } = await fetchJson(ctx, `${config.apiBase}/createTask`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ clientKey: config.apiKey, task }),
+  }, config.requestTimeoutMs);
+  if (!data || Number(data.errorId) !== 0 || !data.taskId) {
+    const reason = (data && (data.errorDescription || data.errorCode)) || `HTTP ${status}`;
+    throw new Error(`2Captcha 提交失败：${reason}`);
+  }
+  return String(data.taskId);
+}
+
+async function pollTask(ctx, config, taskId) {
+  const deadline = ctx.now() + config.timeoutMs;
+  let lastStatus = 'processing';
+  while (ctx.now() < deadline) {
+    await sleep(config.pollIntervalMs);
+    const { status, data } = await fetchJson(ctx, `${config.apiBase}/getTaskResult`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ clientKey: config.apiKey, taskId }),
+    }, config.requestTimeoutMs);
+    if (data && Number(data.errorId) !== 0) {
+      const reason = data.errorDescription || data.errorCode || `HTTP ${status}`;
+      throw new Error(`2Captcha 识别失败：${reason}`);
+    }
+    if (data && data.status === 'ready' && data.solution) return data.solution;
+    lastStatus = (data && data.status) || `HTTP ${status}`;
+  }
+  throw new Error(`2Captcha 超时（${Math.round(config.timeoutMs / 1000)} 秒）：${lastStatus}`);
+}
+
 function extractSolution(payload, originalChallenge) {
   let solution = payload;
   if (typeof solution === 'string') {
@@ -100,69 +126,27 @@ function extractSolution(payload, originalChallenge) {
     }
   }
   if (!solution || typeof solution !== 'object') throw new Error('打码平台返回格式异常');
-  if (!solution.geetest_validate && solution.data && typeof solution.data === 'object') solution = solution.data;
+  if (!solution.validate && !solution.geetest_validate && !solution.seccode && !solution.geetest_seccode
+    && solution.data && typeof solution.data === 'object') {
+    solution = solution.data;
+  }
   const validate = String(
     solution.geetest_validate
     || solution.validate
-    || String(solution.geetest_seccode || '').split('|')[0]
+    || String(solution.geetest_seccode || solution.seccode || '').split('|')[0]
     || '',
   ).trim();
   if (!validate) {
-    throw new Error(`打码平台结果缺少 geetest_validate：${JSON.stringify(solution).slice(0, 200)}`);
+    throw new Error(`打码结果缺少 validate：${JSON.stringify(solution).slice(0, 200)}`);
   }
-  const seccode = String(solution.geetest_seccode || '').trim() || `${validate}|jordan`;
+  const seccode = String(
+    solution.geetest_seccode
+    || solution.seccode
+    || `${validate}|jordan`,
+  ).trim();
   // 打码平台可能返回“刷新后的 challenge”（滑块类求解会刷新），提交小米 verify 时要用平台给的值。
   const returnedChallenge = String(solution.geetest_challenge || solution.challenge || '').trim();
-  const challenge = returnedChallenge || originalChallenge;
-  return { challenge, validate, seccode };
-}
-
-async function submit2Captcha(ctx, config, { gt, challenge, pageUrl, userAgent }) {
-  const form = new URLSearchParams({
-    key: config.apiKey,
-    method: 'geetest',
-    gt,
-    challenge,
-    pageurl: pageUrl,
-    userAgent,
-    api_server: 'api.geetest.com',
-    json: '1',
-  });
-  const { status, text } = await fetchText(ctx, `${config.apiBase}/in.php`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
-  }, config.requestTimeoutMs);
-  const data = parse2Captcha(text);
-  if (data.status !== 1 || !data.request) {
-    throw new Error(`2Captcha 提交失败：${data.request || `HTTP ${status}`}`);
-  }
-  return String(data.request);
-}
-
-async function poll2Captcha(ctx, config, taskId) {
-  const deadline = ctx.now() + config.timeoutMs;
-  let lastError = 'CAPTCHA_NOT_READY';
-  while (ctx.now() < deadline) {
-    await sleep(config.pollIntervalMs);
-    const params = new URLSearchParams({
-      key: config.apiKey,
-      action: 'get',
-      id: taskId,
-      json: '1',
-    });
-    const { status, text } = await fetchText(ctx, `${config.apiBase}/res.php?${params}`, {}, config.requestTimeoutMs);
-    const data = parse2Captcha(text);
-    const request = data.request;
-    if (data.status === 1 && request) {
-      if (typeof request === 'object') return request;
-      return String(request).trim();
-    }
-    lastError = typeof request === 'string' && request ? request : `HTTP ${status}`;
-    if (lastError === 'CAPTCHA_NOT_READY' || lastError === 'CAPCHA_NOT_READY') continue;
-    throw new Error(`2Captcha 识别失败：${lastError}`);
-  }
-  throw new Error(`2Captcha 超时（${Math.round(config.timeoutMs / 1000)} 秒）：${lastError}`);
+  return { challenge: returnedChallenge || originalChallenge, validate, seccode };
 }
 
 async function submitSelfHosted(ctx, config, { gt, challenge, pageUrl, userAgent }) {
@@ -183,6 +167,26 @@ async function submitSelfHosted(ctx, config, { gt, challenge, pageUrl, userAgent
     throw new Error(`自建打码服务失败：${(payload && payload.error) || `HTTP ${status}`}`);
   }
   return extractSolution(payload, challenge);
+}
+
+async function humanDelay(ctx, config) {
+  // 打码结果拿到后不要立刻提交：等 2~3 秒，模拟人工拖动/点选后的反应时间。
+  const waitMs = randomInt(config.delayMinMs, config.delayMaxMs);
+  if (waitMs > 0) await sleep(waitMs);
+}
+
+function wrapSolveError(err, pageUrl, label) {
+  if (err instanceof AppError) {
+    err.captcha = true;
+    err.captchaUrl = pageUrl;
+    err.captchaStage = err.captchaStage || 'solve';
+    return err;
+  }
+  const wrapped = new AppError('UPSTREAM', `${label}打码失败：${String((err && err.message) || err)}`, 502);
+  wrapped.captcha = true;
+  wrapped.captchaUrl = pageUrl;
+  wrapped.captchaStage = 'solve';
+  return wrapped;
 }
 
 export async function solveGeetest(ctx, { gt, challenge, pageUrl, userAgent }) {
@@ -208,25 +212,54 @@ export async function solveGeetest(ctx, { gt, challenge, pageUrl, userAgent }) {
     if (selfHosted) {
       solution = await submitSelfHosted(ctx, config, { gt, challenge, pageUrl, userAgent });
     } else {
-      const taskId = await submit2Captcha(ctx, config, { gt, challenge, pageUrl, userAgent });
-      const payload = await poll2Captcha(ctx, config, taskId);
+      const taskId = await createTask(ctx, config, {
+        type: 'GeeTestTaskProxyless',
+        websiteURL: pageUrl,
+        gt,
+        challenge,
+        userAgent,
+      });
+      const payload = await pollTask(ctx, config, taskId);
       solution = extractSolution(payload, challenge);
     }
-    // 打码结果拿到后不要立刻提交：等 2~3 秒，模拟人工拖动/点选后的反应时间。
-    const waitMs = randomInt(config.delayMinMs, config.delayMaxMs);
-    if (waitMs > 0) await sleep(waitMs);
+    await humanDelay(ctx, config);
     return solution;
   } catch (err) {
-    if (err instanceof AppError) {
-      err.captcha = true;
-      err.captchaUrl = pageUrl;
-      err.captchaStage = err.captchaStage || 'solve';
-      throw err;
+    throw wrapSolveError(err, pageUrl, '极验');
+  }
+}
+
+export async function solveRecaptchaEnterprise(ctx, {
+  siteKey, pageUrl, userAgent, invisible = false, action = '',
+}) {
+  const config = captchaConfig(ctx);
+  if (config.provider !== '2captcha') {
+    throw new AppError('UPSTREAM', `reCAPTCHA Enterprise 目前仅支持 2captcha（当前：${config.provider}）`, 502);
+  }
+  if (!config.apiKey) {
+    throw new AppError('UPSTREAM', '签到触发 reCAPTCHA 人机校验，但未配置 CAPTCHA_API_KEY（2Captcha 打码密钥）', 502);
+  }
+  if (!siteKey) {
+    throw new AppError('UPSTREAM', 'reCAPTCHA 参数不完整（缺少 siteKey）', 502);
+  }
+  try {
+    const task = {
+      type: 'RecaptchaV2EnterpriseTaskProxyless',
+      websiteURL: pageUrl,
+      websiteKey: siteKey,
+      isInvisible: !!invisible,
+      userAgent,
+    };
+    if (action) task.action = action;
+    const taskId = await createTask(ctx, config, task);
+    const solution = await pollTask(ctx, config, taskId);
+    const token = String(solution.gRecaptchaResponse || solution.token || '').trim();
+    if (!token) {
+      throw new Error(`打码结果缺少 gRecaptchaResponse：${JSON.stringify(solution).slice(0, 200)}`);
     }
-    const wrapped = new AppError('UPSTREAM', `极验打码失败：${String((err && err.message) || err)}`, 502);
-    wrapped.captcha = true;
-    wrapped.captchaUrl = pageUrl;
-    wrapped.captchaStage = 'solve';
-    throw wrapped;
+    await humanDelay(ctx, config);
+    return token;
+  } catch (err) {
+    throw wrapSolveError(err, pageUrl, 'reCAPTCHA');
   }
 }

@@ -14,8 +14,8 @@
 | --- | --- |
 | 📷 **扫码添加账号** | 面板点「扫码添加账号」，用小米手机扫码确认即可；可添加多个（上限 20），同一账号重复扫码只更新凭据不重复添加 |
 | ⏰ **每账号随机时段** | 24 个整点时段可选，每天在所选小时内随机一个分钟执行、账号间互不扎堆，不定点打卡更像真人 |
-| ✅ **每日任务** | 每日签到（触发极验时调用 2Captcha 打码，识别完成后随机等待 2~3 秒再提交验证）、微信小程序签到（额外成长值）、浏览帖子超过 10 秒（真实取帖、打开详情、停留 12~15 秒再上报）、拔萝卜领金币 |
-| 🧩 **极验打码** | 每日签到触发极验时，自动提取验证页的 `gt`/`challenge` 交给 2Captcha GeeTest 接口，拿到 validate/seccode 后延迟 2~3 秒提交；未配置 `CAPTCHA_API_KEY` 时明确报错，不伪造通过 |
+| ✅ **每日任务** | 每日签到（触发极验 / reCAPTCHA 时调用 2Captcha 打码，识别完成后随机等待 2~3 秒再提交验证）、微信小程序签到（额外成长值）、浏览帖子超过 10 秒（真实取帖、打开详情、停留 12~15 秒再上报）、拔萝卜领金币 |
+| 🧩 **人机验证打码** | 每日签到触发人机验证时，按验证页类型自动选择 2Captcha GeeTest（t=7 图标点选等，提交 `gt`/`challenge`）或 reCAPTCHA Enterprise（t=4/5，提交 sitekey），拿到结果后延迟 2~3 秒再提交；未配置 `CAPTCHA_API_KEY` 时明确报错，不伪造通过；也支持 `CAPTCHA_PROVIDER=selfhosted` 接自建极验求解服务 |
 | 🔁 **失败自动重试** | Cron 每 5 分钟轮询，到点后 60 分钟窗口内执行；失败重试（每天最多 4 次自动尝试、间隔 ≥10 分钟），全部完成当天不再重复 |
 | 📊 **状态与日志** | 卡片显示成长值、今日完成状态、上次执行明细；执行记录保留最近 30 次，可展开看逐任务结果 |
 | 🔐 **凭据保护** | 面板管理员密码（PBKDF2 哈希）+ 登录失败退避；设置 `DATA_KEY` 后小米凭据以 AES-256-GCM 加密存 KV |
@@ -47,7 +47,7 @@ DATA_KEY=随机字符串 SETUP_TOKEN=随机字符串 CAPTCHA_API_KEY=你的2Capt
 1. 点上方按钮，按提示确认资源：Cloudflare 会**自动创建 KV 并绑定**，同时把代码 clone 到你自己的 GitHub；
 2. 填 `SETUP_TOKEN`（强烈建议）：随机字符串，如 `openssl rand -hex 16`，防止别人抢先初始化你的面板；
 3. 填 `DATA_KEY`（强烈建议）：任意随机字符串，设置后小米账号凭据加密存 KV。**设置后不要更改**，改了旧凭据解不开、需重新扫码；
-4. 填 `CAPTCHA_API_KEY`：2Captcha 的 API Key，用于每日签到触发极验时自动打码；不填则每日签到会明确报“未配置 CAPTCHA_API_KEY”并跳过，其他任务不受影响；
+4. 填 `CAPTCHA_API_KEY`：2Captcha 的 API Key，用于每日签到触发极验 / reCAPTCHA 时自动打码；不填则每日签到会明确报“未配置 CAPTCHA_API_KEY”并跳过，其他任务不受影响；
 5. 部署完成打开 Worker 域名 → 设置管理员密码（至少 8 位）→ 扫码添加小米账号。
 
 手动部署：
@@ -61,6 +61,8 @@ npx wrangler secret put CAPTCHA_API_KEY
 npm run deploy
 ```
 
+> Cloudflare Workers Builds（Git 自动部署）建议配置：Build command 留空或 `pnpm run build`（`package.json` 已提供 no-op build），Deploy command 用 `npx wrangler deploy`；`wrangler.toml` 里的 `MI_KV` id 需填成该账号下真实 KV 的 id。
+
 ## 📖 使用说明
 
 1. **添加账号**：面板「扫码添加账号」→ 可先填备注名和每天执行时间 → 生成二维码 → 小米手机「设置 > 小米账号」扫码（或小米社区 App 扫一扫）→ 手机上确认登录。添加成功后卡片会显示社区昵称和成长值。
@@ -72,7 +74,7 @@ npm run deploy
 
 ## ⚠️ 必须知道的限制
 
-- **每日签到与极验打码**：小米社区每日签到接口要求行为校验 token，实测会触发极验人机校验。项目检测到极验后，调用 2Captcha 的 GeeTest 接口识别，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。打码会产生第三方费用，识别成功率和耗时取决于 2Captcha；如遇风控升级或持续失败，可关闭卡片上的「每日签到」开关，只保留其他任务。
+- **每日签到与人机验证打码**：小米社区每日签到接口要求行为校验 token，实测会触发极验图标点选（验证页 `t=7`，GeeTest v3），部分场景会返回 `t=4/5` 的 reCAPTCHA Enterprise。项目按验证页类型自动分流：GeeTest 用 2Captcha `GeeTestTaskProxyless`，reCAPTCHA Enterprise 用 `RecaptchaV2EnterpriseTaskProxyless`，识别完成后随机等待 2~3 秒再提交验证 token；未配置 `CAPTCHA_API_KEY` 时每日签到会明确报错并等待重试，不会伪造通过。打码会产生第三方费用，识别成功率和耗时取决于 2Captcha；若设 `CAPTCHA_PROVIDER=selfhosted`，GeeTest 会改走自建 `/solve` 服务（reCAPTCHA 仍走 2Captcha）。如遇风控升级或持续失败，可关闭卡片上的「每日签到」开关，只保留其他任务。
 - **不要频繁重试**：每日签到按随机时段执行，失败后遵循 60 分钟窗口和重试间隔；不建议手动连续点「立即执行」刷验证码，容易触发更高风控。
 - **出口 IP 风控**：部署在哪就走哪的 IP。家宽 IP（NAS 版）最稳；Cloudflare/服务器机房 IP 更容易被小米限流或校验。扫码失败可稍后重试，或用手动导入；任务失败原因会原样写进日志。
 - **passToken 等同账号凭据**：它存在你自己的 KV 里（设了 `DATA_KEY` 则加密）。不要把面板域名 + 管理员密码发给别人，不要把 KV 导出文件发到公开场合。passToken 失效时重新扫码即可，程序也会在 SSO 跳转时自动同步小米滚动续期的新 passToken。
@@ -105,14 +107,14 @@ npm run deploy
                         │                                    └─▶ account.xiaomi.com（扫码长轮询）
                         │                                    └─▶ api.vip.miui.com（社区任务）
                         │                                    └─▶ verify.sec.xiaomi.com（签到行为校验）
-                        │                                    └─▶ 2captcha.com（极验识别）
+                        │                                    └─▶ 2captcha.com（极验 / reCAPTCHA 识别）
 Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与手动执行同一条 run 路径
 ```
 
 - 扫码：`account.xiaomi.com/longPolling/loginUrl` 下发二维码 PNG 与长轮询地址，服务端代理图片、长轮询状态，成功后拿到 `userId`/`passToken`，再走社区 App SSO 换 `miui_vip_ph` 会话 Cookie。
-- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现），触发极验时把验证页 URL 里的 `c`/`l` 作为 `gt`/`challenge` 交给 2Captcha，拿到 `geetest_validate`/`geetest_seccode` 后随机等待 2~3 秒，再调 `/captcha/v2/gt/dk/verify` 换签到 token；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
+- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现），触发人机校验时按验证页 `t` 分流：`t=4/5` 走 2Captcha reCAPTCHA Enterprise，其余带 `c`/`l` 的走 2Captcha GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token；浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
 - 调度：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路，对抗 Cloudflare cron 分钟级漂移；绝大多数轮询只读 1 次 KV。
-- 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验打码/验证换 token 全流程均为模拟上游的单测）。
+- 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验 / reCAPTCHA 打码与 JSONP 验证换 token 全流程均为模拟上游的单测）。
 
 ## 免责声明
 
