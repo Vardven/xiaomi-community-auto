@@ -399,6 +399,85 @@ function closeModal(id) {
   }
 }
 
+// ---------- 设置页 ----------
+function sourceLabel(source) {
+  return source === 'panel' ? '面板设置' : source === 'deploy' ? '部署变量' : '默认值';
+}
+
+function syncProviderRow() {
+  $('apiBaseRow').hidden = $('setProvider').value !== 'selfhosted';
+}
+
+async function loadSettings() {
+  try {
+    const data = await api('/api/settings');
+    const v = data.values;
+    $('setProvider').value = v.provider;
+    $('setApiBase').value = v.apiBase || '';
+    $('setDelayMin').value = Math.round(v.delayMinMs / 1000);
+    $('setDelayMax').value = Math.round(v.delayMaxMs / 1000);
+    $('setTimeout').value = Math.round(v.timeoutMs / 1000);
+    $('setLogLimit').value = v.logLimit;
+    $('setApiKey').value = '';
+    $('setDataKey').value = '';
+    $('apiKeyHint').textContent = data.configured.apiKey ? '已设置，留空表示不修改' : '未设置，填写后保存';
+    $('dataKeyHint').textContent = data.configured.dataKey ? '已设置，留空表示不修改' : '未设置，填写后保存';
+    $('captchaSource').textContent = `当前服务方式来自${sourceLabel(data.source.provider)}，密钥来自${sourceLabel(data.source.apiKey)}。`;
+    $('logsSource').textContent = `当前值来自${sourceLabel(data.source.logLimit)}。`;
+    $('resetSettingsBtn').hidden = data.panelSet.length === 0;
+    syncProviderRow();
+  } catch (err) { toast(err.message); }
+}
+
+async function saveSettings(body, message) {
+  await api('/api/settings', { method: 'POST', body });
+  await loadSettings();
+  loadAccounts().catch(() => {}); // 同步顶部提示条（密钥是否已配置）
+  toast(message);
+}
+
+$('setProvider').addEventListener('change', syncProviderRow);
+
+$('captchaForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const body = {
+    provider: $('setProvider').value,
+    apiBase: $('setApiBase').value.trim(),
+    delayMinMs: Number($('setDelayMin').value) * 1000,
+    delayMaxMs: Number($('setDelayMax').value) * 1000,
+    timeoutMs: Number($('setTimeout').value) * 1000,
+  };
+  const apiKey = $('setApiKey').value.trim();
+  if (apiKey) body.apiKey = apiKey;
+  try { await saveSettings(body, '验证设置已保存，立即生效'); }
+  catch (err) { toast(err.message); }
+});
+
+$('logsForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try { await saveSettings({ logLimit: Number($('setLogLimit').value) }, '条数已保存，立即生效'); }
+  catch (err) { toast(err.message); }
+});
+
+$('dataKeyForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const dataKey = $('setDataKey').value.trim();
+  if (!dataKey) { toast('留空表示不修改；如需清空请用「恢复部署时的变量」'); return; }
+  if (!confirm('修改凭据加密密钥会让已加密的账号凭据无法解密，需要重新扫码添加账号。确定继续？')) return;
+  try { await saveSettings({ dataKey }, '密钥已保存，之后保存的凭据会加密'); }
+  catch (err) { toast(err.message); }
+});
+
+$('resetSettingsBtn').addEventListener('click', async () => {
+  if (!confirm('将删除面板里保存的全部设置，恢复为部署时填写的变量/默认值。账号和执行记录不受影响。确定继续？')) return;
+  try {
+    await api('/api/settings', { method: 'DELETE' });
+    await loadSettings();
+    loadAccounts().catch(() => {});
+    toast('已恢复部署时的变量');
+  } catch (err) { toast(err.message); }
+});
+
 // ---------- 初始化 ----------
 async function init() {
   const status = await api('/api/status');
@@ -410,6 +489,7 @@ async function init() {
     $('logoutBtn').hidden = false;
     await loadAccounts();
     loadLogs();
+    loadSettings();
     return;
   }
   $('mainView').hidden = true;
@@ -507,6 +587,7 @@ $('importSubmit').addEventListener('click', async () => {
 
 $('passwordForm').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if ($('nextPassword').value !== $('confirmPassword').value) { toast('两次输入的新密码不一致'); return; }
   try {
     await api('/api/password', {
       method: 'POST',
@@ -514,6 +595,7 @@ $('passwordForm').addEventListener('submit', async (event) => {
     });
     $('currentPassword').value = '';
     $('nextPassword').value = '';
+    $('confirmPassword').value = '';
     toast('管理员密码已修改');
   } catch (err) { toast(err.message); }
 });

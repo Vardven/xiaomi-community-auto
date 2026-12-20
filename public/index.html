@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261216h">
+  <link rel="stylesheet" href="/styles.css?v=20261221a">
 </head>
 <body>
   <div id="app" class="app">
@@ -46,12 +46,10 @@
       <!-- 主面板 -->
       <section id="mainView" hidden>
         <div id="dataKeyBanner" class="banner" hidden>
-          未设置 <code>DATA_KEY</code>：小米账号凭据以明文存在你的 KV 里。
-          建议在 Cloudflare 后台给 Worker 添加 Secret <code>DATA_KEY</code>（任意随机字符串），之后保存的凭据会加密存储。
+          未设置「凭据加密密钥」：账号凭据以明文存在你的存储里。可在下方「设置 → 凭据加密」里填一个随机字符串，之后保存的凭据会加密存储。
         </div>
         <div id="captchaBanner" class="banner" hidden>
-          未设置 <code>CAPTCHA_API_KEY</code>：每日签到触发人机校验时无法自动打码。
-          请在 Worker 设置 Secret <code>CAPTCHA_API_KEY</code>（2Captcha API key 或自建服务令牌），并保留默认 2~3 秒提交延迟。
+          未设置「服务密钥」：每日签到触发人机校验时无法自动完成。请在下方「设置 → 验证服务」里选择服务方式并填写密钥。
         </div>
 
         <div class="section-head">
@@ -77,17 +75,84 @@
 
         <div class="section-head">
           <h2>设置</h2>
+          <button id="resetSettingsBtn" class="btn btn-ghost" hidden>恢复部署时的变量</button>
         </div>
-        <div class="card">
-          <form id="passwordForm" class="inline-form">
-            <label>当前密码 <input id="currentPassword" type="password" autocomplete="current-password" required></label>
-            <label>新密码 <input id="nextPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
-            <button class="btn" type="submit">修改管理员密码</button>
-          </form>
+        <p class="muted small settings-intro">
+          不用记变量名，直接在这里用中文改。设置保存在你自己的存储里，保存后立即生效，优先于部署时填写的变量；密钥类只存不显示，留空表示不修改。
+        </p>
+        <div class="settings-grid">
+          <!-- 验证服务 -->
+          <section class="card settings-card">
+            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🛡</span>验证服务</h3>
+            <p class="muted small">每日签到遇到人机验证时，用哪种方式完成校验。</p>
+            <form id="captchaForm">
+              <label>验证服务方式
+                <select id="setProvider">
+                  <option value="2captcha">第三方打码服务（2Captcha，付费）</option>
+                  <option value="selfhosted">自建求解服务（自己部署，免费）</option>
+                </select>
+              </label>
+              <label id="apiBaseRow" hidden>自建服务地址
+                <input id="setApiBase" type="text" autocomplete="off" placeholder="https://你的域名:8880">
+                <span class="hint">需 http(s) 开头的完整地址；不能直接填裸 IP。</span>
+              </label>
+              <label>服务密钥
+                <input id="setApiKey" type="password" autocomplete="off" placeholder="留空表示不修改">
+                <span class="hint" id="apiKeyHint"></span>
+              </label>
+              <div class="settings-row">
+                <label>识别后等待（秒）<input id="setDelayMin" type="number" min="0" max="60" step="1" required></label>
+                <label>最长等待（秒）<input id="setDelayMax" type="number" min="0" max="60" step="1" required></label>
+              </div>
+              <label>验证超时（秒）<input id="setTimeout" type="number" min="15" max="180" step="1" required></label>
+              <p class="muted small source-note" id="captchaSource"></p>
+              <button class="btn btn-primary btn-block" type="submit">保存验证设置</button>
+            </form>
+          </section>
+
+          <!-- 执行记录 -->
+          <section class="card settings-card">
+            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🧾</span>日志保留条数</h3>
+            <p class="muted small">每 5~100 条 KV 写入，超出的最旧记录会被自动删除。范围 5-100。</p>
+            <form id="logsForm">
+              <label>保留条数<input id="setLogLimit" type="number" min="5" max="100" step="1" required></label>
+              <p class="muted small source-note" id="logsSource"></p>
+              <button class="btn btn-primary btn-block" type="submit">保存</button>
+            </form>
+          </section>
+
+          <!-- 凭据加密 -->
+          <section class="card settings-card">
+            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔐</span>凭据加密</h3>
+            <p class="muted small">设置后，账号凭据会加密后存入你的存储里；不设置则以明文保存。</p>
+            <form id="dataKeyForm">
+              <label>凭据加密密钥
+                <input id="setDataKey" type="password" autocomplete="off" placeholder="留空表示不修改">
+                <span class="hint" id="dataKeyHint"></span>
+              </label>
+              <p class="warn-note">⚠️ 修改或清空会让已加密的账号凭据无法解密，需要重新扫码添加账号；请谨慎操作。</p>
+              <button class="btn btn-primary btn-block" type="submit">保存密钥</button>
+            </form>
+          </section>
+
+          <!-- 修改密码 -->
+          <section class="card settings-card">
+            <h3 class="card-title"><span class="card-icon" aria-hidden="true">🔑</span>修改密码</h3>
+            <p class="muted small">修改后所有已登录设备需要重新登录。</p>
+            <form id="passwordForm">
+              <label>当前密码 <input id="currentPassword" type="password" autocomplete="current-password" required></label>
+              <label>新密码（至少 8 位）<input id="nextPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" required></label>
+              <label>确认新密码 <input id="confirmPassword" type="password" autocomplete="new-password" placeholder="再输一次" required></label>
+              <button class="btn btn-primary btn-block" type="submit">更新密码</button>
+            </form>
+          </section>
+        </div>
+
+        <div class="card settings-note">
           <p class="muted small">
             定时规则：Cron 每 5 分钟检查一次；账号到设定时间后 60 分钟内执行，失败自动重试（每天最多 4 次自动尝试，间隔至少 10 分钟），全部完成当天不再重复跑。
-            浏览帖子任务会真实等待 10 秒以上再上报。每日签到触发人机校验时会自动调用打码服务（识别完成后等待 2~3 秒再提交验证）；未配置 <code>CAPTCHA_API_KEY</code> 时本轮会如实报错并等待重试。
-            手动执行时，签到验证会优先在面板所在浏览器本地网络请求验证页并提交验证，打码仍由 Worker 调用 <code>CAPTCHA_PROVIDER</code>（自建服务下由签到中继直接返回 token），失败自动回退 Worker；定时任务走 Worker 出口。
+            浏览帖子任务会真实等待 10 秒以上再上报。每日签到触发人机校验时会自动调用上面设置的验证服务；未配置服务密钥时本轮会如实报错并等待重试。
+            手动执行时，签到验证会优先在面板所在浏览器本地网络完成，自建服务下由服务端中继直接返回 token，失败自动回退 Worker；定时任务走 Worker 出口。
           </p>
         </div>
       </section>
@@ -161,6 +226,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261220d"></script>
+  <script src="/app.js?v=20261221a"></script>
 </body>
 </html>

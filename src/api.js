@@ -15,6 +15,9 @@ import {
   fetchQrImage, pollQrLogin, solveCheckinCaptcha, startQrLogin,
 } from './xiaomi.js';
 import { captchaConfig, isSelfHostedProvider, solveXiaomiCheckinToken } from './captcha.js';
+import {
+  deleteSettings, describeSettings, normalizeSettings, readSettings, writeSettings,
+} from './settings.js';
 import { AppError, beijingParts, fail, isoNow, maskMiddle, ok, parseTime, randomId, randomString, timeText } from './util.js';
 
 async function readBody(request) {
@@ -170,6 +173,7 @@ export async function handleApi(ctx, request, url) {
       dataKeyConfigured: Boolean(ctx.dataKey),
       captchaConfigured: Boolean(ctx.env && ctx.env.CAPTCHA_API_KEY),
       captchaProvider: (ctx.env && ctx.env.CAPTCHA_PROVIDER) || '2captcha',
+      settingsConfigured: Object.keys(ctx.panelSettings || {}).length > 0,
       beijing: beijingParts(ctx.now()).text,
     });
   }
@@ -225,6 +229,22 @@ export async function handleApi(ctx, request, url) {
     auth.sessionSecret = randomString(48); // 旧会话全部失效
     await putAuth(ctx, auth);
     return ok({ changed: true }, 200, { 'set-cookie': await createSessionCookie(auth, ctx.now(), ctx.cookieSecure) });
+  }
+
+  // ---- 面板设置（中文表单，存入 KV，优先于部署变量） ----
+  if (path === '/api/settings' && method === 'GET') {
+    return ok(describeSettings(ctx));
+  }
+  if (path === '/api/settings' && method === 'POST') {
+    const patch = normalizeSettings(await readBody(request));
+    if (!Object.keys(patch).length) throw new AppError('BAD_REQUEST', '没有需要保存的设置');
+    const next = { ...(await readSettings(ctx.kv)), ...patch };
+    await writeSettings(ctx.kv, next);
+    return ok(describeSettings(ctx, next));
+  }
+  if (path === '/api/settings' && method === 'DELETE') {
+    await deleteSettings(ctx.kv);
+    return ok(describeSettings(ctx, {}));
   }
 
   if (path === '/api/accounts' && method === 'GET') {
