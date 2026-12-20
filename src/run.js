@@ -97,7 +97,6 @@ export async function runAccount(ctx, account, options = {}) {
           result: 'failed',
           message: String((err && err.message) || err),
           ...(err && err.captchaUrl ? { captchaUrl: err.captchaUrl } : {}),
-          ...(err && err.captchaStage ? { captchaStage: err.captchaStage } : {}),
         });
       }
     }

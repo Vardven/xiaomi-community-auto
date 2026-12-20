@@ -65,15 +65,6 @@ const env = {
   SETUP_TOKEN: process.env.SETUP_TOKEN || '',
   COOKIE_SECURE: process.env.COOKIE_SECURE || 'false',
   PBKDF2_ITERATIONS: process.env.PBKDF2_ITERATIONS || '100000',
-  CAPTCHA_PROVIDER: process.env.CAPTCHA_PROVIDER || '2captcha',
-  CAPTCHA_API_KEY: process.env.CAPTCHA_API_KEY || '',
-  CAPTCHA_API_BASE: process.env.CAPTCHA_API_BASE || '',
-  CAPTCHA_TIMEOUT_MS: process.env.CAPTCHA_TIMEOUT_MS || '',
-  CAPTCHA_POLL_INTERVAL_MS: process.env.CAPTCHA_POLL_INTERVAL_MS || '',
-  CAPTCHA_REQUEST_TIMEOUT_MS: process.env.CAPTCHA_REQUEST_TIMEOUT_MS || '',
-  CAPTCHA_DELAY_MIN_MS: process.env.CAPTCHA_DELAY_MIN_MS || '',
-  CAPTCHA_DELAY_MAX_MS: process.env.CAPTCHA_DELAY_MAX_MS || '',
-  CHECKIN_VERIFY_COOKIE: process.env.CHECKIN_VERIFY_COOKIE || '',
 };
 
 const server = createServer(async (req, res) => {
