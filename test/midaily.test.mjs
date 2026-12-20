@@ -8,7 +8,9 @@ import { accountsDueAt } from '../src/schedule.js';
 import { createContext, getAccounts, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, fail, parseTime } from '../src/util.js';
 import { buildVerifyPayload, fetchCheckinToken, rsaPkcs1Encrypt } from '../src/xiaomi.js';
-import { captchaConfig, solveGeetest, solveRecaptchaEnterprise } from '../src/captcha.js';
+import {
+  captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
+} from '../src/captcha.js';
 
 function memKv() {
   const map = new Map();
@@ -478,6 +480,88 @@ test('极验打码：selfhosted 服务报错时明确失败', async () => {
   );
 });
 
+test('小米签到中继：selfhosted 调 /xiaomi/checkin-token 拿 token', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['x-auth-token'], 'solver-token');
+      const body = JSON.parse(String(init.body || '{}'));
+      assert.equal(body.k, '3dc42a135a8d45118034d1ab68213073');
+      assert.equal(body.locale, 'zh_CN');
+      assert.equal(body.timeoutMs, 82000);
+      return jsonResponse({ success: true, token: 'relay-token-1', proxy: '1.2.3.4:2000' });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+  }, fetchImpl);
+  const token = await solveXiaomiCheckinToken(ctx, {});
+  assert.equal(token, 'relay-token-1');
+  assert.equal(calls.length, 1);
+});
+
+test('签到 token：selfhosted 直接走自建中继，不再直连小米 data/verify', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push(u);
+    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
+      const body = JSON.parse(String(init.body || '{}'));
+      assert.equal(body.timeoutMs, 77000);
+      return jsonResponse({ success: true, token: 'relay-token-2' });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+    CHECKIN_SOLVER_TIMEOUT_MS: '85000',
+  }, fetchImpl);
+  const token = await fetchCheckinToken(ctx);
+  assert.equal(token, 'relay-token-2');
+  assert.deepEqual(calls, ['http://solver.example:8880/xiaomi/checkin-token']);
+});
+
+test('签到 token：自建中继失败时明确报错并保留代理尝试明细', async () => {
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
+      return jsonResponse({
+        success: false,
+        error: 'all proxies failed',
+        tried: [{ proxy: '1.2.3.4:2000', error: '未等到小米 verify 响应' }],
+      });
+    }
+    throw new Error(`未模拟的请求：${u}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+  }, fetchImpl);
+  await assert.rejects(
+    () => fetchCheckinToken(ctx),
+    (err) => {
+      assert.equal(err instanceof AppError, true);
+      assert.equal(err.captcha, true);
+      assert.match(err.message, /获取签到校验 token 失败/);
+      assert.match(err.message, /all proxies failed/);
+      assert.match(err.message, /1\.2\.3\.4:2000/);
+      return true;
+    },
+  );
+});
+
 test('签到 token：t=7 图标点选 -> 2Captcha GeeTest -> JSONP verify 换 token', async () => {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
@@ -604,107 +688,6 @@ test('每日签到：verify 请求携带账号 Cookie 与 uid，服务端信任�
   assert.ok(String(seen.headers.cookie).includes('passToken=pt-1'));
   assert.ok(String(seen.headers.cookie).includes('cUserId=cu-1'));
   assert.ok(String(seen.headers.cookie).includes('miui_vip_ph=ph-1'));
-});
-
-test('签到 token：selfhosted 遇到 t=4 时去掉 Cookie 重试并改用极验', async () => {
-  const calls = [];
-  let dataCalls = 0;
-  const fetchImpl = async (url, init = {}) => {
-    const u = String(url);
-    calls.push({ url: u, init });
-    if (u.includes('/captcha/v2/data')) {
-      dataCalls += 1;
-      if (dataCalls === 1) {
-        assert.ok(String(init.headers.cookie || '').includes('passToken=pt-5'));
-        return jsonResponse({
-          code: 0,
-          data: {
-            result: false,
-            url: 'https://static-verify.sec.xiaomi.com/v2/html/check.html?t=4&k=3dc42a135a8d45118034d1ab68213073&e=enc-4&locale=zh_CN',
-          },
-        });
-      }
-      assert.equal(init.headers.cookie, undefined);
-      return jsonResponse({
-        code: 0,
-        data: {
-          result: false,
-          url: 'https://static-verify.sec.xiaomi.com/v2/html/check.html?t=7&k=3dc42a135a8d45118034d1ab68213073&e=enc-7&c=gt-7&l=ch-7&locale=zh_CN',
-        },
-      });
-    }
-    if (u === 'http://solver.example:8880/solve') {
-      assert.equal(init.method, 'POST');
-      assert.equal(init.headers['x-auth-token'], 'solver-token');
-      const body = JSON.parse(String(init.body || '{}'));
-      assert.equal(body.gt, 'gt-7');
-      assert.equal(body.challenge, 'ch-7');
-      return jsonResponse({ success: true, challenge: 'ch-7', validate: 'val-7', seccode: 'val-7|jordan' });
-    }
-    if (u.includes('/captcha/v2/gt/dk/verify')) {
-      const params = new URL(u).searchParams;
-      assert.equal(params.get('e'), 'enc-7');
-      assert.equal(params.get('challenge'), 'ch-7');
-      assert.equal(params.get('seccode'), 'val-7|jordan');
-      return new Response('miVerify_1({"code":0,"data":{"result":true,"token":"final-token-7"}})', {
-        headers: { 'content-type': 'application/javascript' },
-      });
-    }
-    throw new Error(`未模拟的请求：${u}`);
-  };
-  const ctx = createContext({
-    MI_KV: memKv(),
-    CHECKIN_VERIFY_COOKIE: '1',
-    CAPTCHA_PROVIDER: 'selfhosted',
-    CAPTCHA_API_KEY: 'solver-token',
-    CAPTCHA_API_BASE: 'http://solver.example:8880',
-    CAPTCHA_DELAY_MIN_MS: '0',
-    CAPTCHA_DELAY_MAX_MS: '0',
-  }, fetchImpl);
-  const token = await fetchCheckinToken(ctx, {
-    userId: 'u-5',
-    passToken: 'pt-5',
-    cUserId: 'cu-5',
-    cookies: { cUserId: 'cu-5', miui_vip_ph: 'ph-5' },
-  });
-  assert.equal(token, 'final-token-7');
-  assert.equal(dataCalls, 2);
-  assert.ok(calls.some((c) => c.url === 'http://solver.example:8880/solve'));
-});
-
-test('签到 token：selfhosted 多次仍返回 t=4 时明确提示不支持 reCAPTCHA', async () => {
-  let dataCalls = 0;
-  const fetchImpl = async (url, init = {}) => {
-    const u = String(url);
-    if (u.includes('/captcha/v2/data')) {
-      dataCalls += 1;
-      assert.equal(init.headers.cookie, undefined);
-      return jsonResponse({
-        code: 0,
-        data: {
-          result: false,
-          url: `https://static-verify.sec.xiaomi.com/v2/html/check.html?t=4&k=3dc42a135a8d45118034d1ab68213073&e=enc-${dataCalls}&locale=zh_CN`,
-        },
-      });
-    }
-    throw new Error(`未模拟的请求：${u}`);
-  };
-  const ctx = createContext({
-    MI_KV: memKv(),
-    CAPTCHA_PROVIDER: 'selfhosted',
-    CAPTCHA_API_KEY: 'solver-token',
-    CAPTCHA_API_BASE: 'http://solver.example:8880',
-  }, fetchImpl);
-  await assert.rejects(
-    () => fetchCheckinToken(ctx, {
-      userId: 'u-6',
-      passToken: 'pt-6',
-      cUserId: 'cu-6',
-      cookies: { cUserId: 'cu-6' },
-    }),
-    /reCAPTCHA Enterprise 目前仅支持 2captcha（当前：selfhosted）；selfhosted 仅支持极验 GeeTest/,
-  );
-  assert.equal(dataCalls, 2);
 });
 
 test('每日签到：启用 checkin 后自动过极验并上报 token', async () => {

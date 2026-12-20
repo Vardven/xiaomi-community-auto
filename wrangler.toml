@@ -28,8 +28,8 @@ crons = ["*/5 * * * *"]
 PBKDF2_ITERATIONS = "30000"
 # 极验打码平台：2captcha（付费）或 selfhosted（自建求解服务）。
 # 当前部署使用自建服务：CAPTCHA_API_BASE 在 Cloudflare 面板配置，CAPTCHA_API_KEY 填自建服务访问令牌。
-# selfhosted 只支持 GeeTest；若验证页返回 t=4/5（reCAPTCHA Enterprise），会自动去掉账号 Cookie 重试，
-# 仍拿不到 GeeTest 挑战时会明确报错，此时请把 CAPTCHA_PROVIDER 切回 2captcha。
+# selfhosted 下每日签到走自建服务 /xiaomi/checkin-token：服务端经中国大陆出口向小米申请
+# 极验挑战（t=7）、用无头浏览器完成点选并直接换回签到 token（CF 境外出口会 100% 触发 t=4 reCAPTCHA）。
 # 识别完成后等待 2~3 秒再提交验证，避免太快被风控。
 CAPTCHA_PROVIDER = "selfhosted"
 CAPTCHA_DELAY_MIN_MS = "2000"
@@ -41,4 +41,5 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 #   CAPTCHA_API_KEY  2Captcha API key（或 selfhosted 访问令牌）：每日签到触发验证时自动打码（强烈建议）
 # 可选变量（一般不用改）：
 #   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS
-#   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，更不容易触发 reCAPTCHA）
+#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 90000ms）
+#   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，仅 2captcha 直连路径生效）
