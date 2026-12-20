@@ -26,8 +26,10 @@ crons = ["*/5 * * * *"]
 [vars]
 # 免费版单请求 CPU 上限约 10ms，PBKDF2 迭代必须压低，否则登录会 1102。
 PBKDF2_ITERATIONS = "30000"
-# 极验打码平台（目前支持 2captcha）。识别完成后等待 2~3 秒再提交验证，避免太快被风控。
-CAPTCHA_PROVIDER = "2captcha"
+# 极验打码平台：2captcha（付费）或 selfhosted（自建求解服务）。
+# 当前部署使用自建服务：CAPTCHA_API_BASE 在 Cloudflare 面板配置，CAPTCHA_API_KEY 填自建服务访问令牌。
+# 识别完成后等待 2~3 秒再提交验证，避免太快被风控。
+CAPTCHA_PROVIDER = "selfhosted"
 CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
 
