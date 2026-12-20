@@ -7,7 +7,7 @@
 // 社区任务接口未登录返回 401，接口仍在线。小米随时可能调整接口/风控，
 // 失败原因会原样进执行日志，不要把「接口变了」误判成账号问题。
 
-import { solveGeetest, solveRecaptchaEnterprise } from './captcha.js';
+import { solveGeetest, solveRecaptchaEnterprise, captchaConfig, isSelfHostedProvider } from './captcha.js';
 import {
   AppError, bytesToBase64, cookieHeader, parseSetCookies, parseXiaomiJson, randomString, sleep,
 } from './util.js';
@@ -417,152 +417,193 @@ export function buildVerifyPayload(nowMs, uid = '') {
   });
 }
 
-export async function fetchCheckinToken(ctx, account = null) {
-  const key = randomString(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890!@#$%^&*()-=_+~`{}[]|:<>?/.');
-  const uid = account ? String((account.cookies && account.cookies.cUserId) || account.cUserId || account.userId || '') : '';
-  const payload = buildVerifyPayload(ctx.now(), uid);
-  const body = new URLSearchParams({
-    s: bytesToBase64(rsaPkcs1Encrypt(new TextEncoder().encode(bytesToBase64(new TextEncoder().encode(key))))),
-    d: await aesCbcEncrypt(key, payload),
-    a: 'GROW_UP_CHECKIN',
-  });
-  const params = new URLSearchParams({ k: '3dc42a135a8d45118034d1ab68213073', locale: 'zh_CN', _t: String(ctx.now()) });
-  const verifyHeaders = {
-    'user-agent': CAPTCHA_UA,
-    'content-type': 'application/x-www-form-urlencoded',
-    origin: 'https://web.vip.miui.com',
-    referer: 'https://web.vip.miui.com/',
-    'x-requested-with': 'com.xiaomi.vipaccount',
-  };
-  // 风控绕过尝试：把账号会话 Cookie 一并带给 verify 服务。真实 App/WebView 会带
-  // .xiaomi.com 的 passToken/cUserId；若服务端信任该会话，/captcha/v2/data 会直接
-  // 返回 token 而不是极验 URL。失败时仍走原来的极验打码，不改变兜底流程。
-  if (account && (!ctx.env || ctx.env.CHECKIN_VERIFY_COOKIE !== '0')) {
-    const cookie = cookieHeader({ userId: account.userId, passToken: account.passToken, ...(account.cookies || {}) });
-    if (cookie) verifyHeaders.cookie = cookie;
+function parseCaptchaTarget(rawUrl) {
+  const rawCaptchaUrl = String(rawUrl).replace(/&amp;/g, '&');
+  let captchaUrl;
+  try {
+    captchaUrl = new URL(rawCaptchaUrl, 'https://verify.sec.xiaomi.com');
+  } catch {
+    const err = new AppError('UPSTREAM', `签到触发人机校验，但验证页 URL 无法解析：${rawCaptchaUrl}`, 502);
+    err.captcha = true;
+    err.captchaUrl = rawCaptchaUrl;
+    throw err;
   }
-  const response = await fetchWithTimeout(ctx, `https://verify.sec.xiaomi.com/captcha/v2/data?${params}`, {
-    method: 'POST',
-    headers: verifyHeaders,
-    body: body.toString(),
-  });
-  const data = parseXiaomiJson(await response.text());
-  const inner = (data && (data.data || data.entity)) || {};
-  if (inner.result && inner.token) return inner.token;
+  return {
+    rawCaptchaUrl,
+    t: Number(captchaUrl.searchParams.get('t') || 0),
+    k: captchaUrl.searchParams.get('k') || '3dc42a135a8d45118034d1ab68213073',
+    locale: captchaUrl.searchParams.get('locale') || 'zh_CN',
+    e: captchaUrl.searchParams.get('e') || '',
+    c: captchaUrl.searchParams.get('c') || captchaUrl.searchParams.get('gt') || '',
+    l: captchaUrl.searchParams.get('l') || captchaUrl.searchParams.get('challenge') || '',
+    action: captchaUrl.searchParams.get('a') || 'default',
+  };
+}
 
-  if (inner.url) {
-    const rawCaptchaUrl = String(inner.url).replace(/&amp;/g, '&');
-    let captchaUrl;
-    try {
-      captchaUrl = new URL(rawCaptchaUrl, 'https://verify.sec.xiaomi.com');
-    } catch {
-      const err = new AppError('UPSTREAM', `签到触发人机校验，但验证页 URL 无法解析：${rawCaptchaUrl}`, 502);
-      err.captcha = true;
-      err.captchaUrl = rawCaptchaUrl;
-      throw err;
-    }
+function verifyCookieFor(ctx, account) {
+  // 默认不把账号 Cookie 发给 verify 服务：实测带 Cookie 时更容易返回 reCAPTCHA
+  // Enterprise（t=4/5），而自建服务只支持极验 GeeTest。需要尝试 Cookie 信任路径时设
+  // CHECKIN_VERIFY_COOKIE=1。
+  if (!account || !ctx.env || ctx.env.CHECKIN_VERIFY_COOKIE !== '1') return '';
+  return cookieHeader({ userId: account.userId, passToken: account.passToken, ...(account.cookies || {}) });
+}
 
-    const t = Number(captchaUrl.searchParams.get('t') || 0);
-    const k = captchaUrl.searchParams.get('k') || '3dc42a135a8d45118034d1ab68213073';
-    const locale = captchaUrl.searchParams.get('locale') || 'zh_CN';
-    const e = captchaUrl.searchParams.get('e') || '';
-    const c = captchaUrl.searchParams.get('c') || captchaUrl.searchParams.get('gt') || '';
-    const l = captchaUrl.searchParams.get('l') || captchaUrl.searchParams.get('challenge') || '';
-    const action = captchaUrl.searchParams.get('a') || 'default';
-
-    const verifyHeaders = {
+export async function fetchCheckinToken(ctx, account = null) {
+  async function requestData(acct, withCookie) {
+    const key = randomString(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890!@#$%^&*()-=_+~`{}[]|:<>?/.');
+    const uid = acct ? String((acct.cookies && acct.cookies.cUserId) || acct.cUserId || acct.userId || '') : '';
+    const payload = buildVerifyPayload(ctx.now(), uid);
+    const body = new URLSearchParams({
+      s: bytesToBase64(rsaPkcs1Encrypt(new TextEncoder().encode(bytesToBase64(new TextEncoder().encode(key))))),
+      d: await aesCbcEncrypt(key, payload),
+      a: 'GROW_UP_CHECKIN',
+    });
+    const headers = {
       'user-agent': CAPTCHA_UA,
+      'content-type': 'application/x-www-form-urlencoded',
       origin: 'https://web.vip.miui.com',
       referer: 'https://web.vip.miui.com/',
       'x-requested-with': 'com.xiaomi.vipaccount',
     };
-    if (account && (!ctx.env || ctx.env.CHECKIN_VERIFY_COOKIE !== '0')) {
-      const cookie = cookieHeader({ userId: account.userId, passToken: account.passToken, ...(account.cookies || {}) });
-      if (cookie) verifyHeaders.cookie = cookie;
+    if (withCookie && acct) {
+      const cookie = cookieHeader({ userId: acct.userId, passToken: acct.passToken, ...(acct.cookies || {}) });
+      if (cookie) headers.cookie = cookie;
     }
+    const params = new URLSearchParams({ k: '3dc42a135a8d45118034d1ab68213073', locale: 'zh_CN', _t: String(ctx.now()) });
+    const response = await fetchWithTimeout(ctx, `https://verify.sec.xiaomi.com/captcha/v2/data?${params}`, {
+      method: 'POST',
+      headers,
+      body: body.toString(),
+    });
+    const data = parseXiaomiJson(await response.text());
+    const inner = (data && (data.data || data.entity)) || {};
+    return { response, data, inner };
+  }
 
-    let verifyPath;
-    let verifyParams;
-    try {
-      if (t === 4 || t === 5) {
-        // t=4 可见 reCAPTCHA Enterprise，t=5 不可见；sitekey 来自验证页 m.js。
-        const g = await solveRecaptchaEnterprise(ctx, {
-          siteKey: RECAPTCHA_SITE_KEYS[t],
-          pageUrl: rawCaptchaUrl,
-          userAgent: CAPTCHA_UA,
-          invisible: t === 5,
-          action: t === 5 ? action : '',
-        });
-        verifyPath = '/captcha/v2/recaptcha/verify';
-        verifyParams = { k, locale, e, g, type: String(t) };
-      } else if (c && l) {
-        // t=1/2/6/7/8/9/10 等 GeeTest v3 验证（滑块、点选、图标点选）。
-        const solution = await solveGeetest(ctx, {
-          gt: c,
-          challenge: l,
-          pageUrl: rawCaptchaUrl,
-          userAgent: CAPTCHA_UA,
-        });
-        verifyPath = '/captcha/v2/gt/dk/verify';
-        verifyParams = {
-          k,
-          locale,
-          e,
-          challenge: solution.challenge || l,
-          seccode: solution.seccode,
-        };
-      } else {
-        const err = new AppError(
-          'UPSTREAM',
-          `签到触发人机校验，但验证类型不支持（t=${t || '未知'}，缺少 c/l）：${rawCaptchaUrl}`,
-          502,
-        );
-        err.captcha = true;
-        err.captchaUrl = rawCaptchaUrl;
-        err.captchaStage = 'solve';
-        throw err;
-      }
-    } catch (err) {
+  const firstCookie = verifyCookieFor(ctx, account);
+  let attempt = await requestData(account, Boolean(firstCookie));
+  let usedCookie = Boolean(firstCookie);
+  let usedAccount = account;
+  if (attempt.inner.result && attempt.inner.token) return attempt.inner.token;
+  if (!attempt.inner.url) {
+    throw new AppError('UPSTREAM', `获取签到校验 token 失败：${apiMessage(attempt.data, `HTTP ${attempt.response.status}`)}`, 502);
+  }
+
+  let target = parseCaptchaTarget(attempt.inner.url);
+  // 自建服务只支持极验 GeeTest。如果小米返回 reCAPTCHA Enterprise（t=4/5），
+  // 先尝试不带账号 Cookie / 不带 uid 重新申请一次挑战，尽量拿回极验题型。
+  if (isSelfHostedProvider(captchaConfig(ctx).provider) && (target.t === 4 || target.t === 5)) {
+    const retries = [];
+    if (usedCookie) retries.push({ account, withCookie: false });
+    if (account) retries.push({ account: null, withCookie: false });
+    for (const plan of retries) {
+      try {
+        const retry = await requestData(plan.account, plan.withCookie);
+        if (retry.inner.result && retry.inner.token) return retry.inner.token;
+        if (!retry.inner.url) continue;
+        const retryTarget = parseCaptchaTarget(retry.inner.url);
+        if (!(retryTarget.t === 4 || retryTarget.t === 5) && retryTarget.c && retryTarget.l) {
+          attempt = retry;
+          usedCookie = plan.withCookie;
+          usedAccount = plan.account;
+          target = retryTarget;
+          break;
+        }
+      } catch { /* 保留第一次的验证结果 */ }
+    }
+  }
+
+  const { rawCaptchaUrl, t, k, locale, e, c, l, action } = target;
+  const verifyHeaders = {
+    'user-agent': CAPTCHA_UA,
+    origin: 'https://web.vip.miui.com',
+    referer: 'https://web.vip.miui.com/',
+    'x-requested-with': 'com.xiaomi.vipaccount',
+  };
+  if (usedCookie && usedAccount) {
+    const cookie = verifyCookieFor(ctx, usedAccount);
+    if (cookie) verifyHeaders.cookie = cookie;
+  }
+
+  let verifyPath;
+  let verifyParams;
+  try {
+    if (t === 4 || t === 5) {
+      // t=4 可见 reCAPTCHA Enterprise，t=5 不可见；sitekey 来自验证页 m.js。
+      const g = await solveRecaptchaEnterprise(ctx, {
+        siteKey: RECAPTCHA_SITE_KEYS[t],
+        pageUrl: rawCaptchaUrl,
+        userAgent: CAPTCHA_UA,
+        invisible: t === 5,
+        action: t === 5 ? action : '',
+      });
+      verifyPath = '/captcha/v2/recaptcha/verify';
+      verifyParams = { k, locale, e, g, type: String(t) };
+    } else if (c && l) {
+      // t=1/2/6/7/8/9/10 等 GeeTest v3 验证（滑块、点选、图标点选）。
+      const solution = await solveGeetest(ctx, {
+        gt: c,
+        challenge: l,
+        pageUrl: rawCaptchaUrl,
+        userAgent: CAPTCHA_UA,
+      });
+      verifyPath = '/captcha/v2/gt/dk/verify';
+      verifyParams = {
+        k,
+        locale,
+        e,
+        challenge: solution.challenge || l,
+        seccode: solution.seccode,
+      };
+    } else {
+      const err = new AppError(
+        'UPSTREAM',
+        `签到触发人机校验，但验证类型不支持（t=${t || '未知'}，缺少 c/l）：${rawCaptchaUrl}`,
+        502,
+      );
       err.captcha = true;
       err.captchaUrl = rawCaptchaUrl;
-      err.captchaStage = err.captchaStage || 'solve';
+      err.captchaStage = 'solve';
       throw err;
     }
-
-    let verifyStatus = 0;
-    let verifyData;
-    try {
-      // 验证页 m.js 用 JSONP（GET + callback=miVerify_xxx）提交结果。
-      const result = await captchaJsonp(
-        ctx,
-        `https://verify.sec.xiaomi.com${verifyPath}`,
-        verifyParams,
-        verifyHeaders,
-      );
-      verifyStatus = result.status;
-      verifyData = result.data;
-    } catch (err) {
-      const wrapped = new AppError('UPSTREAM', `提交人机校验结果失败：${String((err && err.message) || err)}`, 502);
-      wrapped.captcha = true;
-      wrapped.captchaUrl = rawCaptchaUrl;
-      wrapped.captchaStage = 'verify';
-      throw wrapped;
-    }
-    const verifyInner = (verifyData && (verifyData.data || verifyData.entity)) || {};
-    const token = (verifyInner && verifyInner.token) || (verifyData && verifyData.token) || '';
-    if (token) return token;
-    const err = new AppError(
-      'UPSTREAM',
-      `签到人机校验未通过：${apiMessage(verifyData, `HTTP ${verifyStatus}`)}`,
-      502,
-    );
+  } catch (err) {
     err.captcha = true;
     err.captchaUrl = rawCaptchaUrl;
-    err.captchaStage = 'verify';
+    err.captchaStage = err.captchaStage || 'solve';
     throw err;
   }
 
-  throw new AppError('UPSTREAM', `获取签到校验 token 失败：${apiMessage(data, `HTTP ${response.status}`)}`, 502);
+  let verifyStatus = 0;
+  let verifyData;
+  try {
+    // 验证页 m.js 用 JSONP（GET + callback=miVerify_xxx）提交结果。
+    const result = await captchaJsonp(
+      ctx,
+      `https://verify.sec.xiaomi.com${verifyPath}`,
+      verifyParams,
+      verifyHeaders,
+    );
+    verifyStatus = result.status;
+    verifyData = result.data;
+  } catch (err) {
+    const wrapped = new AppError('UPSTREAM', `提交人机校验结果失败：${String((err && err.message) || err)}`, 502);
+    wrapped.captcha = true;
+    wrapped.captchaUrl = rawCaptchaUrl;
+    wrapped.captchaStage = 'verify';
+    throw wrapped;
+  }
+  const verifyInner = (verifyData && (verifyData.data || verifyData.entity)) || {};
+  const token = (verifyInner && verifyInner.token) || (verifyData && verifyData.token) || '';
+  if (token) return token;
+  const err = new AppError(
+    'UPSTREAM',
+    `签到人机校验未通过：${apiMessage(verifyData, `HTTP ${verifyStatus}`)}`,
+    502,
+  );
+  err.captcha = true;
+  err.captchaUrl = rawCaptchaUrl;
+  err.captchaStage = 'verify';
+  throw err;
 }
 
 // ---- 具体任务 ----

@@ -15,6 +15,8 @@ services:
       # 识别完成后等待 2~3 秒再提交验证
       CAPTCHA_DELAY_MIN_MS: "2000"
       CAPTCHA_DELAY_MAX_MS: "3000"
+      # 默认不向小米 verify 接口发送账号 Cookie；设为 1 才携带（更易触发 reCAPTCHA t=4/5）
+      CHECKIN_VERIFY_COOKIE: "0"
       # 局域网 http 访问保持 false；套了 https 反向代理后改 true
       COOKIE_SECURE: "false"
     volumes:

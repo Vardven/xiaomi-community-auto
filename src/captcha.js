@@ -11,6 +11,10 @@ import { AppError, sleep } from './util.js';
 // 自建打码服务的 provider 别名
 const SELF_HOSTED_PROVIDERS = new Set(['selfhosted', 'self-hosted', 'solver', 'local', 'custom']);
 
+export function isSelfHostedProvider(provider) {
+  return SELF_HOSTED_PROVIDERS.has(String(provider || '').trim().toLowerCase());
+}
+
 const DEFAULTS = {
   apiBase: 'https://api.2captcha.com',
   timeoutMs: 90000,
@@ -283,7 +287,11 @@ export async function solveRecaptchaEnterprise(ctx, {
 }) {
   const config = captchaConfig(ctx);
   if (config.provider !== '2captcha') {
-    throw new AppError('UPSTREAM', `reCAPTCHA Enterprise 目前仅支持 2captcha（当前：${config.provider}）`, 502);
+    throw new AppError(
+      'UPSTREAM',
+      `reCAPTCHA Enterprise 目前仅支持 2captcha（当前：${config.provider}）；selfhosted 仅支持极验 GeeTest，无法处理 reCAPTCHA`,
+      502,
+    );
   }
   if (!config.apiKey) {
     throw new AppError('UPSTREAM', '签到触发 reCAPTCHA 人机校验，但未配置 CAPTCHA_API_KEY（2Captcha 打码密钥）', 502);
