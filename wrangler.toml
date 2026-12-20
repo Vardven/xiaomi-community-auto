@@ -26,16 +26,13 @@ crons = ["*/5 * * * *"]
 [vars]
 # 免费版单请求 CPU 上限约 10ms，PBKDF2 迭代必须压低，否则登录会 1102。
 PBKDF2_ITERATIONS = "30000"
-# 极验打码平台：2captcha（付费）或 selfhosted（自建求解服务）。
-# 当前部署使用自建服务：CAPTCHA_API_KEY（Secret）填自建服务访问令牌。
-# 注意：Cloudflare Workers 的 fetch() 不允许直接请求纯 IP（返回 403 error code: 1003），
-# CAPTCHA_API_BASE 必须使用解析到服务器 IP 的域名。这里用 sslip.io 通配 DNS 把 IP 写成主机名
-# （<YOUR_SERVER_IP>.sslip.io → <YOUR_SERVER_IP>；也可换成自己的域名 + A 记录，端口保持 8880）。
-# selfhosted 下每日签到走自建服务 /xiaomi/checkin-token：服务端经中国大陆出口向小米申请
-# 极验挑战（t=7）、用无头浏览器完成点选并直接换回签到 token（CF 境外出口会 100% 触发 t=4 reCAPTCHA）。
+# 打码平台默认 2captcha：填 CAPTCHA_API_KEY（2Captcha API Key，Secret）即可。
+# 可选自建求解服务（selfhosted）不要写进仓库，在 Cloudflare 面板 Variables and Secrets 配置：
+#   CAPTCHA_PROVIDER = selfhosted
+#   CAPTCHA_API_BASE = http://<服务器IP>.sslip.io:8880  （Workers 禁止 fetch 裸 IP，必须用域名）
+#   CAPTCHA_API_KEY  = 自建服务访问令牌（Secret）
+# 本文件 keep_vars = true：面板里已配置的变量/密钥在部署时会自动保留，不会被覆盖。
 # 识别完成后等待 2~3 秒再提交验证，避免太快被风控。
-CAPTCHA_PROVIDER = "selfhosted"
-CAPTCHA_API_BASE = "http://<YOUR_SERVER_IP>.sslip.io:8880"
 CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
 
@@ -45,6 +42,6 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 #   CAPTCHA_API_KEY  2Captcha API key（或 selfhosted 访问令牌）：每日签到触发验证时自动打码（强烈建议）
 # 可选变量（一般不用改）：
 #   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS
-#   CAPTCHA_API_BASE 在 Workers 部署必须用域名（不能是裸 IP），默认已填 sslip.io 域名。
+#   CAPTCHA_API_BASE 仅 selfhosted 需要，且 Workers 部署必须用域名（不能是裸 IP），在面板配置即可。
 #   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 80000ms）
 #   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，仅 2captcha 直连路径生效）
