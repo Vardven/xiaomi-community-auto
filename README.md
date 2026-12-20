@@ -119,7 +119,7 @@ Cron 每 5 分钟 ─────────┘ 挑到点账号 ──▶ 与�
 ```
 
 - 扫码：`account.xiaomi.com/longPolling/loginUrl` 下发二维码 PNG 与长轮询地址，服务端代理图片、长轮询状态，成功后拿到 `userId`/`passToken`，再走社区 App SSO 换 `miui_vip_ph` 会话 Cookie。
-- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现）。2Captcha 模式按验证页 `t` 分流：`t=4/5` 走 reCAPTCHA Enterprise，其余带 `c`/`l` 的走 GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token。`selfhosted` 模式直接 POST 自建服务 `/xiaomi/checkin-token`，由服务端经中国大陆出口向小米申请挑战（确保拿到 `t=7`）、在无头浏览器里完成极验点选并提交 verify，返回最终签到 token（超时由 `CHECKIN_SOLVER_TIMEOUT_MS` 控制，默认 90000ms；默认不向小米 verify 发送账号 Cookie，`CHECKIN_VERIFY_COOKIE=1` 仅对 2captcha 直连路径生效）。浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
+- 任务：先拉每日任务列表，只跑未完成的；每日签到先取行为校验 token（AES-CBC + RSA PKCS#1 v1.5，WebCrypto 不支持该 RSA 填充，用 BigInt 模幂实现）。2Captcha 模式按验证页 `t` 分流：`t=4/5` 走 reCAPTCHA Enterprise，其余带 `c`/`l` 的走 GeeTest（如 `t=7` 图标点选），拿到结果后随机等待 2~3 秒，再以 JSONP 调 `/captcha/v2/recaptcha/verify` 或 `/captcha/v2/gt/dk/verify` 换签到 token。`selfhosted` 模式直接 POST 自建服务 `/xiaomi/checkin-token`，由服务端经中国大陆出口向小米申请挑战（确保拿到 `t=7`）、在无头浏览器里完成极验点选并提交 verify，返回最终签到 token（超时由 `CHECKIN_SOLVER_TIMEOUT_MS` 控制，默认 80000ms；默认不向小米 verify 发送账号 Cookie，`CHECKIN_VERIFY_COOKIE=1` 仅对 2captcha 直连路径生效）。拉取每日任务列表为只读请求，单次超时 25 秒，遇网络超时/解析失败会自动重试一次。浏览帖子走推荐流取帖 → 详情 → 浏览计数 → 停留 → 上报动作。
 - 调度：不给每个账号建独立 cron，`*/5` 轮询 + 60 分钟窗口 + 当日完成短路，对抗 Cloudflare cron 分钟级漂移；绝大多数轮询只读 1 次 KV。
 - 测试：`npm test`（调度、加密存储、任务编排、扫码添加、极验 / reCAPTCHA 打码、自建签到中继与 JSONP 验证换 token 全流程均为模拟上游的单测）。
 

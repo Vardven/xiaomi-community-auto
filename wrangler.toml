@@ -41,5 +41,5 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 #   CAPTCHA_API_KEY  2Captcha API key（或 selfhosted 访问令牌）：每日签到触发验证时自动打码（强烈建议）
 # 可选变量（一般不用改）：
 #   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS
-#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 90000ms）
+#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 80000ms）
 #   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，仅 2captcha 直连路径生效）
