@@ -12,13 +12,36 @@ import { AppError, sleep } from './util.js';
 const SELF_HOSTED_PROVIDERS = new Set(['selfhosted', 'self-hosted', 'solver', 'local', 'custom']);
 
 const DEFAULTS = {
-  apiBase: 'https://2captcha.com',
+  apiBase: 'https://api.2captcha.com',
   timeoutMs: 90000,
   pollIntervalMs: 3000,
   delayMinMs: 2000,
   delayMaxMs: 3000,
   requestTimeoutMs: 30000,
 };
+
+const API_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function normalizeApiBase(raw) {
+  const base = String(raw || DEFAULTS.apiBase).trim().replace(/\/+$/, '');
+  try {
+    const url = new URL(base);
+    // 新版 createTask / getTaskResult 的规范域名是 api.2captcha.com。
+    // 旧配置里若填了 https://2captcha.com，在 Cloudflare Workers 里可能被边缘返回 403 error code: 1003。
+    if (/(^|\.)2captcha\.com$/i.test(url.hostname) && url.hostname !== 'api.2captcha.com') {
+      return 'https://api.2captcha.com';
+    }
+  } catch { /* 保留原值，让 fetch 阶段给出明确错误 */ }
+  return base;
+}
+
+function jsonHeaders() {
+  return {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    'user-agent': API_USER_AGENT,
+  };
+}
 
 function envNumber(env, key, fallback) {
   const raw = env && env[key];
@@ -35,7 +58,7 @@ export function captchaConfig(ctx) {
   return {
     provider,
     apiKey: String(env.CAPTCHA_API_KEY || '').trim(),
-    apiBase: String(env.CAPTCHA_API_BASE || DEFAULTS.apiBase).trim().replace(/\/+$/, ''),
+    apiBase: normalizeApiBase(env.CAPTCHA_API_BASE),
     timeoutMs: envNumber(env, 'CAPTCHA_TIMEOUT_MS', DEFAULTS.timeoutMs),
     pollIntervalMs: Math.max(100, envNumber(env, 'CAPTCHA_POLL_INTERVAL_MS', DEFAULTS.pollIntervalMs)),
     requestTimeoutMs: Math.max(1000, envNumber(env, 'CAPTCHA_REQUEST_TIMEOUT_MS', DEFAULTS.requestTimeoutMs)),
@@ -81,14 +104,41 @@ async function fetchJson(ctx, url, init = {}, timeoutMs = 30000) {
   return { status, data };
 }
 
+function apiBaseCandidates(config) {
+  const base = config.apiBase;
+  // 主域名被 Cloudflare 边缘拦截时，回退到旧域名再试一次。
+  if (base === 'https://api.2captcha.com') return [base, 'https://2captcha.com'];
+  return [base];
+}
+
+async function post2Captcha(ctx, config, path, payload) {
+  let lastError;
+  for (const base of apiBaseCandidates(config)) {
+    try {
+      const { status, data } = await fetchJson(ctx, `${base}${path}`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(payload),
+      }, config.requestTimeoutMs);
+      if (!data || data.errorId === undefined) {
+        throw new Error(`打码平台返回异常 JSON（HTTP ${status}）：${JSON.stringify(data).slice(0, 160)}`);
+      }
+      config.apiBase = base;
+      return { status, data };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 async function createTask(ctx, config, task) {
-  const { status, data } = await fetchJson(ctx, `${config.apiBase}/createTask`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ clientKey: config.apiKey, task }),
-  }, config.requestTimeoutMs);
-  if (!data || Number(data.errorId) !== 0 || !data.taskId) {
-    const reason = (data && (data.errorDescription || data.errorCode)) || `HTTP ${status}`;
+  const { status, data } = await post2Captcha(ctx, config, '/createTask', {
+    clientKey: config.apiKey,
+    task,
+  });
+  if (Number(data.errorId) !== 0 || !data.taskId) {
+    const reason = data.errorDescription || data.errorCode || `HTTP ${status}`;
     throw new Error(`2Captcha 提交失败：${reason}`);
   }
   return String(data.taskId);
@@ -99,17 +149,16 @@ async function pollTask(ctx, config, taskId) {
   let lastStatus = 'processing';
   while (ctx.now() < deadline) {
     await sleep(config.pollIntervalMs);
-    const { status, data } = await fetchJson(ctx, `${config.apiBase}/getTaskResult`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ clientKey: config.apiKey, taskId }),
-    }, config.requestTimeoutMs);
-    if (data && Number(data.errorId) !== 0) {
+    const { status, data } = await post2Captcha(ctx, config, '/getTaskResult', {
+      clientKey: config.apiKey,
+      taskId,
+    });
+    if (Number(data.errorId) !== 0) {
       const reason = data.errorDescription || data.errorCode || `HTTP ${status}`;
       throw new Error(`2Captcha 识别失败：${reason}`);
     }
-    if (data && data.status === 'ready' && data.solution) return data.solution;
-    lastStatus = (data && data.status) || `HTTP ${status}`;
+    if (data.status === 'ready' && data.solution) return data.solution;
+    lastStatus = data.status || `HTTP ${status}`;
   }
   throw new Error(`2Captcha 超时（${Math.round(config.timeoutMs / 1000)} 秒）：${lastStatus}`);
 }
