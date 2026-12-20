@@ -340,7 +340,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}
   if (!config.apiKey) {
     throw new Error('未配置 CAPTCHA_API_KEY（自建求解服务的访问令牌）');
   }
-  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 90000));
+  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 80000));
   // 给自建服务留 8 秒余量，保证它在客户端超时前返回失败明细。
   const serverMs = Math.max(15000, Math.min(90000, totalMs - 8000));
   const { status, data } = await fetchJson(ctx, `${config.apiBase}/xiaomi/checkin-token`, {

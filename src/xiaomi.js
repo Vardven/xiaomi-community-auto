@@ -25,7 +25,7 @@ const RECAPTCHA_SITE_KEYS = {
   5: '6LeGW00cAAAAAG92ZOn8W3YAcy3jJifCuhy5iDvg',
 };
 
-async function fetchWithTimeout(ctx, url, init = {}, timeoutMs = 20000) {
+async function fetchWithTimeout(ctx, url, init = {}, timeoutMs = 25000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -284,29 +284,42 @@ function apiSuccess(data) {
 export async function fetchDailyTasks(ctx, account) {
   const params = commonParams(account, '/mio/checkIn');
   params.set('fromPop', '0');
-  const { status, data } = await communityJson(ctx, account, `/mtop/planet/vip/member/getCheckinPageCakeList?${params}`);
-  if (status === 401 || (data && data.code === 401)) {
-    const err = new AppError('UPSTREAM', '社区 Cookie 已失效', 502);
-    err.cookieInvalid = true;
-    throw err;
-  }
-  if (!apiSuccess(data)) {
-    throw new AppError('UPSTREAM', `获取每日任务失败：${apiMessage(data, `HTTP ${status}`)}`, 502);
-  }
-  const groups = Array.isArray(data.entity) ? data.entity : (Array.isArray(data.data) ? data.data : []);
-  const tasks = [];
-  for (const group of groups) {
-    const title = group && group.head && group.head.title;
-    if (title !== '每日任务' && title !== '其他任务') continue;
-    for (const item of group.data || []) {
-      tasks.push({
-        name: String(item.title || ''),
-        desc: String(item.desc || ''),
-        done: String(item.showType) === '0' || item.jumpText === '已签到' || item.jumpText === '已完成',
-      });
+  let lastErr;
+  // 拉任务列表是只读 GET：Worker 出口偶发 20s 超时（The operation was aborted）时自动重试一次。
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const { status, data } = await communityJson(ctx, account, `/mtop/planet/vip/member/getCheckinPageCakeList?${params}`);
+      if (status === 401 || (data && data.code === 401)) {
+        const err = new AppError('UPSTREAM', '社区 Cookie 已失效', 502);
+        err.cookieInvalid = true;
+        throw err;
+      }
+      if (!apiSuccess(data)) {
+        throw new AppError('UPSTREAM', `获取每日任务失败：${apiMessage(data, `HTTP ${status}`)}`, 502);
+      }
+      const groups = Array.isArray(data.entity) ? data.entity : (Array.isArray(data.data) ? data.data : []);
+      const tasks = [];
+      for (const group of groups) {
+        const title = group && group.head && group.head.title;
+        if (title !== '每日任务' && title !== '其他任务') continue;
+        for (const item of group.data || []) {
+          tasks.push({
+            name: String(item.title || ''),
+            desc: String(item.desc || ''),
+            done: String(item.showType) === '0' || item.jumpText === '已签到' || item.jumpText === '已完成',
+          });
+        }
+      }
+      return tasks;
+    } catch (err) {
+      lastErr = err;
+      // 业务/风控拒绝（AppError）不重试；超时、网络中断、响应解析失败才重试一次。
+      if (err instanceof AppError) throw err;
+      if (attempt >= 2) throw err;
+      await sleep(600 + Math.floor(Math.random() * 500));
     }
   }
-  return tasks;
+  throw lastErr;
 }
 
 /** 个人信息：昵称、成长值、等级称号（拿不到就返回空对象，不抛错）。 */

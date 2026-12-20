@@ -7,7 +7,7 @@ import { runAccounts } from '../src/run.js';
 import { accountsDueAt } from '../src/schedule.js';
 import { createContext, getAccounts, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, fail, parseTime } from '../src/util.js';
-import { buildVerifyPayload, fetchCheckinToken, rsaPkcs1Encrypt } from '../src/xiaomi.js';
+import { buildVerifyPayload, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt } from '../src/xiaomi.js';
 import {
   captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
 } from '../src/captcha.js';
@@ -491,7 +491,7 @@ test('小米签到中继：selfhosted 调 /xiaomi/checkin-token 拿 token', asyn
       const body = JSON.parse(String(init.body || '{}'));
       assert.equal(body.k, '3dc42a135a8d45118034d1ab68213073');
       assert.equal(body.locale, 'zh_CN');
-      assert.equal(body.timeoutMs, 82000);
+      assert.equal(body.timeoutMs, 72000);
       return jsonResponse({ success: true, token: 'relay-token-1', proxy: '1.2.3.4:2000' });
     }
     throw new Error(`未模拟的请求：${u}`);
@@ -688,6 +688,38 @@ test('每日签到：verify 请求携带账号 Cookie 与 uid，服务端信任�
   assert.ok(String(seen.headers.cookie).includes('passToken=pt-1'));
   assert.ok(String(seen.headers.cookie).includes('cUserId=cu-1'));
   assert.ok(String(seen.headers.cookie).includes('miui_vip_ph=ph-1'));
+});
+
+test('每日任务列表：首次请求超时后自动重试一次', async () => {
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    assert.match(String(url), /getCheckinPageCakeList/);
+    if (calls === 1) throw new DOMException('The operation was aborted', 'AbortError');
+    return jsonResponse({
+      status: 200,
+      message: 'success',
+      data: [{ head: { title: '每日任务' }, data: [{ title: '每日签到', desc: '签到奖励', showType: '1' }] }],
+    });
+  };
+  const ctx = createContext({ MI_KV: memKv() }, fetchImpl);
+  const tasks = await fetchDailyTasks(ctx, { userId: 'u-1', cookies: { miui_vip_ph: 'ph-1' }, oaid: 'oaid-1', device: 'dev' });
+  assert.equal(calls, 2);
+  assert.deepEqual(tasks, [{ name: '每日签到', desc: '签到奖励', done: false }]);
+});
+
+test('每日任务列表：业务拒绝不重试', async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse({ code: 500, message: '系统繁忙' });
+  };
+  const ctx = createContext({ MI_KV: memKv() }, fetchImpl);
+  await assert.rejects(
+    () => fetchDailyTasks(ctx, { userId: 'u-1', cookies: { miui_vip_ph: 'ph-1' }, oaid: 'oaid-1', device: 'dev' }),
+    /获取每日任务失败/,
+  );
+  assert.equal(calls, 1);
 });
 
 test('每日签到：启用 checkin 后自动过极验并上报 token', async () => {
