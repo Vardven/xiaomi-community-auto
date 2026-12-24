@@ -162,4 +162,5 @@ export function maskMiddle(value, keep = 4) {
 }
 
 // passToken 滚动续期周期：run.js 的自动续期阈值与面板的到期提示共用同一口径。
-export const CREDENTIAL_RENEW_MS = 7 * 24 * 3600 * 1000;
+// 实测社区 Cookie 约 1~2 天就可能失效，7 天阈值会让「自动续期」形同虚设，故改为 24 小时。
+export const CREDENTIAL_RENEW_MS = 24 * 3600 * 1000;
