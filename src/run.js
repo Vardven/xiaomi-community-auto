@@ -12,7 +12,7 @@ async function ensureCookies(ctx, account) {
     adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
     return true;
   }
-  // passToken 靠滚动续期保活：超过 24 小时没换过就主动换一次，失败不影响本次任务
+  // passToken 靠滚动续期保活：超过 7 天没换过就主动换一次，失败不影响本次任务
   const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
   if (ctx.now() - refreshedAt > CREDENTIAL_RENEW_MS) {
     try {

@@ -1311,12 +1311,12 @@ test('账号接口下发凭据到期时间（上次续期 + 7 天），且不泄
   assert.equal(res.data.ok, true);
   const [a, b] = res.data.data.accounts;
   assert.equal(a.credentialRefreshedAt, refreshed);
-  assert.equal(a.credentialDueAt, '2026-12-21T10:00:00.000Z');
+  assert.equal(a.credentialDueAt, '2026-12-27T10:00:00.000Z');
   assert.equal(Date.parse(a.credentialDueAt) - Date.parse(a.credentialRefreshedAt), CREDENTIAL_RENEW_MS);
   assert.equal(b.credentialRefreshedAt, '');
   assert.equal(b.credentialDueAt, '', '旧账号无续期时间应返回空值');
   assert.ok(!JSON.stringify(res.data).includes('pt-secret'), '不得下发 passToken 明文');
-  assert.equal(CREDENTIAL_RENEW_MS, 24 * 3600 * 1000);
+  assert.equal(CREDENTIAL_RENEW_MS, 7 * 24 * 3600 * 1000);
 });
 
 test('续期失败：被踢回登录页时不得覆盖原 passToken', async () => {
