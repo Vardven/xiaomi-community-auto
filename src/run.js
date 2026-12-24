@@ -18,7 +18,10 @@ async function ensureCookies(ctx, account) {
     try {
       adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
       return true;
-    } catch { /* 旧 Cookie 还能用就先用着 */ }
+    } catch (err) {
+      // 不再静默吞掉：Worker 日志里留痕，便于排查凭据是否开始失效
+      console.warn(`主动续期失败，沿用现有 Cookie：${String((err && err.message) || err).slice(0, 240)}`);
+    }
   }
   return false;
 }

@@ -197,7 +197,6 @@ export async function exchangeCommunityCookies(ctx, userId, passToken, account =
       if (collected.miui_vip_ph && collected.miui_vip_serviceToken) break;
       if ((collected.miui_vip_ph || collected.miui_vip_a_ph) && new URL(url).hostname === 'web.vip.miui.com') break;
     }
-    if (collected.passToken) { accountCookies.passToken = collected.passToken; if (account) account.passToken = collected.passToken; }
     if (!collected.miui_vip_ph && collected.miui_vip_a_ph) collected.miui_vip_ph = collected.miui_vip_a_ph;
     if (collected.miui_vip_ph) {
       // 拿到 ph 不等于能用：用每日任务接口验一遍，不行就换下一条通道
@@ -205,6 +204,9 @@ export async function exchangeCommunityCookies(ctx, userId, passToken, account =
         try {
           await fetchDailyTasks(ctx, { cookies: collected, oaid: 'midailyvalidate0', apiBase: base });
           debug.push(`${strategy.name}:validate-ok(${new URL(base).hostname})`);
+          // 仅在整条链路验证通过后，才同步滚动续期后的 passToken。
+          // 被踢回登录页时小米同样会 Set-Cookie 一个新 passToken，失败路径绝不能覆盖账号原凭据。
+          if (collected.passToken && account) account.passToken = collected.passToken;
           collected._apiBase = base;
           return collected;
         } catch (err) {

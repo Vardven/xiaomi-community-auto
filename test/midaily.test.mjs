@@ -13,7 +13,7 @@ import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from
 import { appendLog, createContext, getAccounts, getLogs, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, CREDENTIAL_RENEW_MS, fail, parseTime } from '../src/util.js';
 import {
-  buildVerifyPayload, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
+  buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
 } from '../src/xiaomi.js';
 import {
   captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
@@ -1317,6 +1317,33 @@ test('账号接口下发凭据到期时间（上次续期 + 7 天），且不泄
   assert.equal(b.credentialDueAt, '', '旧账号无续期时间应返回空值');
   assert.ok(!JSON.stringify(res.data).includes('pt-secret'), '不得下发 passToken 明文');
   assert.equal(CREDENTIAL_RENEW_MS, 7 * 24 * 3600 * 1000);
+});
+
+test('续期失败：被踢回登录页时不得覆盖原 passToken', async () => {
+  const account = { id: 'acc_a', userId: '1', passToken: 'pt-original' };
+  const seenPassTokens = new Set();
+  const ctx = createContext({ MI_KV: memKv() }, async (url, init) => {
+    const u = new URL(url);
+    if (u.pathname === '/page/login') {
+      return new Response('', { status: 302, headers: { location: 'https://account.xiaomi.com/pass/serviceLogin' } });
+    }
+    if (u.hostname === 'account.xiaomi.com' && u.pathname === '/pass/serviceLogin') {
+      const cookie = (init && init.headers && init.headers.cookie) || '';
+      const m = cookie.match(/passToken=([^;]+)/);
+      if (m) seenPassTokens.add(m[1]);
+      return new Response('', {
+        status: 302,
+        headers: {
+          location: 'https://account.xiaomi.com/fe/service/login',
+          'set-cookie': 'passToken=pt-rotated-by-login-page; Path=/',
+        },
+      });
+    }
+    return new Response('<html>login page</html>', { status: 200 });
+  });
+  await assert.rejects(() => exchangeCommunityCookies(ctx, '1', 'pt-original', account), /换取社区 Cookie 失败/);
+  assert.equal(account.passToken, 'pt-original', '失败路径不得写入登录页下发的 passToken');
+  assert.deepEqual([...seenPassTokens], ['pt-original'], '每条策略都应基于原始 passToken 重试');
 });
 
 test('面板结构：账号卡片展示凭据到期时间并高亮待续期', () => {
