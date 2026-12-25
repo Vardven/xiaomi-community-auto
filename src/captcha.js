@@ -349,7 +349,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs, idemp
   if (!config.apiKey) {
     throw new Error('未配置 CAPTCHA_API_KEY（自建求解服务的访问令牌）');
   }
-  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 80000));
+  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 110000));
   try {
     return await solveXiaomiCheckinTokenViaSolver(ctx, { k, locale, timeoutMs: totalMs, idempotencyKey });
   } catch (err) {
