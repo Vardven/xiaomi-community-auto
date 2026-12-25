@@ -128,18 +128,43 @@
     }
   }
 
+  function showProbeResult(results) {
+    const box = $('svProbeResult');
+    if (!results || !results.length) { box.hidden = true; return; }
+    const ok = results.filter((r) => r.ok).length;
+    box.hidden = false;
+    box.innerHTML = `<div class="sv-probe-head">
+        <b>探活完成</b><span class="muted small">${ok}/${results.length} 可用</span>
+        <button class="sv-probe-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <ul class="sv-probe-list">${results.map((r) => `<li class="${r.ok ? 'is-ok' : 'is-bad'}">
+        <span class="sv-probe-dot"></span>
+        <span class="sv-probe-name">${esc(r.name)}</span>
+        <span class="sv-probe-ms">${r.ok ? `${Number(r.ms) || 0}ms` : esc(r.error || '不可用')}</span>
+      </li>`).join('')}</ul>`;
+    box.querySelector('.sv-probe-close').addEventListener('click', () => { box.hidden = true; });
+  }
+
+  function showBanner(msg) {
+    const b = $('svBanner');
+    b.hidden = !msg;
+    if (msg) b.textContent = msg;
+  }
+
   function bind() {
     $('svRefreshBtn').addEventListener('click', load);
 
     $('svProbeAllBtn').addEventListener('click', async (event) => {
-      event.target.disabled = true;
+      const btn = event.target;
+      btn.disabled = true;
+      const oldText = btn.textContent;
+      btn.textContent = '探活中…';
       try {
         const data = await api('/api/solver/egress/probe', { method: 'POST', body: {} });
-        const results = data.results || [];
-        const ok = results.filter((r) => r.ok).length;
-        alert(`探活完成：${ok}/${results.length} 可用\n` + results.map((r) => `${r.ok ? '✔' : '✘'} ${r.name} ${r.ms}ms ${r.error || ''}`).join('\n'));
+        showProbeResult(data.results || []);
+        showBanner('');
         await load();
-      } catch (err) { alert(err.message); } finally { event.target.disabled = false; }
+      } catch (err) { showBanner(`探活失败：${err.message}`); } finally { btn.disabled = false; btn.textContent = oldText; }
     });
 
     $('svEgressList').addEventListener('click', async (event) => {
@@ -147,12 +172,15 @@
       const removeBtn = event.target.closest('.sv-remove-btn');
       if (probeBtn) {
         probeBtn.disabled = true;
+        const oldText = probeBtn.textContent;
+        probeBtn.textContent = '探活中…';
         try {
           const data = await api('/api/solver/egress/probe', { method: 'POST', body: { name: probeBtn.dataset.name } });
           const r = (data.results || [])[0] || {};
-          alert(`${r.ok ? '可用' : '不可用'}：${r.name} ${r.ms || 0}ms ${r.error || ''}`);
+          showProbeResult(r.name ? [r] : []);
+          showBanner('');
           await load();
-        } catch (err) { alert(err.message); } finally { probeBtn.disabled = false; }
+        } catch (err) { showBanner(`探活失败：${err.message}`); } finally { probeBtn.disabled = false; probeBtn.textContent = oldText; }
       }
       if (removeBtn) {
         const isFile = removeBtn.dataset.source === 'file';
