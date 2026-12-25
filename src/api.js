@@ -34,6 +34,18 @@ async function readBody(request) {
   }
 }
 
+/** 下发给面板的续期状态：失败记录早于最近一次成功续期（passTokenRefreshedAt）就视为过期，不再显示。 */
+function renewState(account) {
+  const r = account.lastRenew;
+  if (!r) return null;
+  if (r.ok === false) {
+    const refreshed = Date.parse(account.passTokenRefreshedAt || '') || 0;
+    const at = Date.parse(r.at || '') || 0;
+    if (refreshed > at) return null;
+  }
+  return r;
+}
+
 function sanitizeAccount(account, today) {
   const last = account.lastRun || null;
   const refreshedMs = Date.parse(account.passTokenRefreshedAt || '') || 0;
@@ -54,7 +66,7 @@ function sanitizeAccount(account, today) {
     taskList: taskCatalog(account),
     profile: account.profile || {},
     credError: account.credError || '',
-    lastRenew: account.lastRenew || null,
+    lastRenew: renewState(account),
     wxBound: Boolean(account.wxBound),
     hasCredential: Boolean(account.passToken),
     todayDone: Boolean(last && last.date === today && ['success', 'already_done'].includes(last.result)),
