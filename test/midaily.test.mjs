@@ -1342,6 +1342,38 @@ test('账号接口下发凭据到期时间（上次续期 + 24 小时），且�
   assert.equal(CREDENTIAL_RENEW_MS, 12 * 3600 * 1000);
 });
 
+test('账号接口：续期失败记录早于最近一次成功续期时不再下发（旧提示自动消失）', async () => {
+  const kv = memKv();
+  const env = { MI_KV: kv, SETUP_TOKEN: 'setup-secret', PBKDF2_ITERATIONS: '1000' };
+  const call = async (method, p, body, cookie) => {
+    const ctx = createContext(env, async () => jsonResponse({}));
+    const request = new Request(`https://panel.example${p}`, {
+      method,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(cookie ? { cookie } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let response;
+    try { response = await handleApi(ctx, request, new URL(request.url)); }
+    catch (err) { response = err instanceof AppError ? fail(err.code, err.message) : fail('INTERNAL', 'x'); }
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
+  };
+  const setup = await call('POST', '/api/setup', { password: 'password123', setupToken: 'setup-secret' });
+  const cookie = setup.cookie.split(';')[0];
+  const failedAt = '2026-12-25T15:00:00.000Z';
+  await putAccounts(createContext(env), [
+    { id: 'acc_s', name: 'S', userId: '1', passToken: 'pt-s', passTokenRefreshedAt: '2026-12-26T01:00:00.000Z', lastRenew: { at: failedAt, ok: false, error: '旧错误' }, enabled: true, tasks: {}, profile: {} },
+    { id: 'acc_f', name: 'F', userId: '2', passToken: 'pt-f', passTokenRefreshedAt: '2026-12-25T09:00:00.000Z', lastRenew: { at: failedAt, ok: false, error: '新错误' }, enabled: true, tasks: {}, profile: {} },
+  ]);
+  const res = await call('GET', '/api/accounts', null, cookie);
+  const [s, f] = res.data.data.accounts;
+  assert.equal(s.lastRenew, null, '续期成功之后，旧的失败提示不再下发');
+  assert.equal(f.lastRenew.ok, false, '续期仍失败的账号继续显示原因');
+  assert.equal(f.lastRenew.error, '新错误');
+});
+
 test('续期失败：被踢回登录页时不得覆盖原 passToken', async () => {
   const account = { id: 'acc_a', userId: '1', passToken: 'pt-original' };
   const seenPassTokens = new Set();
