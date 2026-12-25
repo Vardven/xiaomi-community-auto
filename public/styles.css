@@ -32,7 +32,7 @@ body {
   line-height: 1.5;
 }
 
-.app { max-width: 1160px; margin: 0 auto; padding: 16px 20px 40px; }
+.app { max-width: 1640px; margin: 0 auto; padding: 16px 24px 40px; }
 
 .topbar {
   display: flex; justify-content: space-between; align-items: center;
@@ -125,7 +125,7 @@ input[type="text"], input[type="password"], input[type="time"] {
 .section-actions { display: flex; gap: 8px; }
 .empty { text-align: center; padding: 30px 18px; }
 
-.account-list { display: grid; gap: 14px; }
+.account-list { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(600px, 100%), 1fr)); align-items: start; }
 .account-card {
   background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 16px 18px;
@@ -160,14 +160,70 @@ input[type="text"], input[type="password"], input[type="time"] {
 .badge-bad { color: var(--bad); border-color: rgba(217,45,32,.45); background: rgba(217,45,32,.08); }
 
 .account-controls {
-  display: flex; gap: 14px; flex-wrap: wrap; align-items: end;
+  display: flex; flex-direction: column; gap: 10px;
   margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--border);
 }
-.account-controls label { margin: 0; font-size: 13px; color: var(--muted); }
-.account-controls input[type="time"] { width: auto; margin-top: 4px; padding: 7px 10px; }
-.switch-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; padding-bottom: 8px; }
-.switch-row label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: 14px; }
-.account-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.control-row { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; }
+.field-label { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.time-field { display: flex; align-items: center; gap: 10px; }
+.window-input {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+.window-input:hover { border-color: var(--accent); }
+.window-input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,105,0,.16); }
+.window-range { font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: .2px; }
+.window-hint { font-size: 12px; color: var(--muted); }
+.window-caret { color: var(--muted); font-size: 11px; transform: translateY(-1px); }
+
+.toggle {
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  margin: 0; cursor: pointer; user-select: none; font-size: 13.5px; color: var(--text);
+}
+.toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.toggle-track {
+  position: relative; flex: none; width: 38px; height: 22px; border-radius: 999px;
+  background: var(--border); transition: background .18s;
+}
+.toggle-thumb {
+  position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.28); transition: transform .18s;
+}
+.toggle input:checked + .toggle-track { background: var(--accent); }
+.toggle input:checked + .toggle-track .toggle-thumb { transform: translateX(16px); }
+.toggle input:focus-visible + .toggle-track { box-shadow: 0 0 0 3px rgba(255,105,0,.25); }
+.toggle-text { white-space: nowrap; }
+.toggle-enabled {
+  margin-left: auto; padding-left: 16px; border-left: 1px solid var(--border);
+  color: var(--muted); font-size: 13px;
+}
+
+.switch-row { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; }
+.account-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-top: 2px; }
+
+/* 时段选择弹层（账号卡片） */
+.window-pop {
+  position: fixed; z-index: 40; width: 316px; padding: 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 14px 34px rgba(0,0,0,.18);
+}
+.window-pop-head { font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+.window-pop-head .muted { font-weight: 400; font-size: 12px; }
+.window-pop-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.wp-chip, .hour-chip {
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  border-radius: 8px; padding: 6px 0; font: inherit; font-size: 12.5px;
+  font-variant-numeric: tabular-nums; cursor: pointer; transition: background .12s, border-color .12s, color .12s;
+}
+.wp-chip:hover, .hour-chip:hover { border-color: var(--accent); color: var(--accent); }
+.wp-chip.is-active, .hour-chip.is-active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.window-pop-foot { margin-top: 10px; font-size: 12px; }
+
+/* 弹窗里的 24 时段选择 */
+.hour-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0 4px; }
+@media (max-width: 420px) { .hour-grid { grid-template-columns: repeat(4, 1fr); } }
 .last-run { margin-top: 12px; font-size: 13px; color: var(--muted); }
 .last-run .task-line { display: block; }
 

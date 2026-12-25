@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261221f">
+  <link rel="stylesheet" href="/styles.css?v=20261225b">
 </head>
 <body>
   <div id="app" class="app">
@@ -338,9 +338,9 @@
       <label>账号备注名（可选）
         <input id="qrName" type="text" placeholder="留空自动用社区昵称">
       </label>
-      <label>每天随机执行时段（北京时间）
-        <select id="qrTime"></select>
-      </label>
+      <label>每天随机执行时段（北京时间）</label>
+      <input type="hidden" id="qrTime" value="0">
+      <div id="qrTimeGrid" class="hour-grid" role="group" aria-label="每天随机执行时段（北京时间）"></div>
       <div class="qr-box">
         <img id="qrImage" alt="小米账号登录二维码" width="240" height="240" hidden>
         <p id="qrStatus" class="muted">点下方按钮生成二维码</p>
@@ -364,7 +364,9 @@
       <label>备注名（可选）<input id="importName" type="text"></label>
       <label>userId<input id="importUserId" type="text" autocomplete="off"></label>
       <label>passToken<input id="importPassToken" type="password" autocomplete="off"></label>
-      <label>每天随机执行时段（北京时间）<select id="importTime"></select></label>
+      <label>每天随机执行时段（北京时间）</label>
+      <input type="hidden" id="importTime" value="0">
+      <div id="importTimeGrid" class="hour-grid" role="group" aria-label="每天随机执行时段（北京时间）"></div>
       <button id="importSubmit" class="btn btn-primary btn-block">导入</button>
       <p id="importError" class="error" role="alert"></p>
     </div>
@@ -391,7 +393,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261221f"></script>
+  <script src="/app.js?v=20261225b"></script>
   <script src="/solver.js?v=20261225a"></script>
 </body>
 </html>
