@@ -214,31 +214,43 @@
     $('svKernels').innerHTML = items.length
       ? items.map((k) => {
         const isActive = k.version === active;
-        return `<div class="sv-job"><span class="badge ${isActive ? 'badge-ok' : ''}">${isActive ? '已激活' : '备用'}</span>
-          <span>${esc(k.version)}</span>
-          ${isActive ? '' : `<button class="btn btn-ghost sv-activate-btn" data-version="${esc(k.version)}" type="button">激活</button>`}
-          ${k.healthy === false ? '<span class="badge badge-bad">文件不全</span>' : ''}</div>`;
+        return `<div class="ops-row">
+          <span class="ops-row-main">
+            <span class="ops-dot ${isActive ? 'is-on' : ''}"></span>
+            <span class="ops-ver">${esc(k.version)}</span>
+            ${k.healthy === false ? '<span class="badge badge-bad">文件不全</span>' : ''}
+          </span>
+          ${isActive
+            ? '<span class="badge badge-ok">已激活</span>'
+            : `<button class="btn btn-ghost btn-sm sv-activate-btn" data-version="${esc(k.version)}" type="button">激活</button>`}
+        </div>`;
       }).join('')
-      : '还没有安装内核';
+      : '<div class="ops-empty">还没有安装内核</div>';
   }
 
   function renderProxies(data) {
+    const stat = (label, value) => `<div class="ops-stat"><span>${label}</span><b>${value}</b></div>`;
     $('svProxies').innerHTML = `
-      <div class="sv-kv"><span>代理节点</span><b>${Number(data.total) || 0}</b></div>
-      <div class="sv-kv"><span>手机出口</span><b>${Number(data.phones) || 0}</b></div>
-      <div class="sv-kv"><span>最近成功</span><b>${esc(data.lastGood || '—')}</b></div>
-      <div class="sv-kv"><span>刷新中</span><b>${data.refreshing ? '是' : '否'}</b></div>`;
+      <div class="ops-stats">
+        ${stat('节点总数', Number(data.total) || 0)}
+        ${stat('手机出口', Number(data.phones) || 0)}
+        ${stat('刷新中', data.refreshing ? '是' : '否')}
+      </div>
+      <div class="ops-lastgood"><span>最近成功</span><code>${esc(data.lastGood || '—')}</code></div>`;
   }
 
   function renderSubs(data) {
     const items = data.items || [];
     $('svSubs').innerHTML = items.length
-      ? items.map((sub) => `<div class="sv-job">
-          <span class="badge ${sub.enabled === false ? 'badge-warn' : 'badge-ok'}">${sub.enabled === false ? '停用' : '启用'}</span>
-          <span class="muted small">${esc(String(sub.url || '').slice(0, 40))} · ${Number(sub.count) || 0} 条</span>
-          <button class="btn btn-ghost sv-sub-pull" data-id="${esc(sub.id)}" type="button">拉取</button>
+      ? items.map((sub) => `<div class="ops-row">
+          <span class="ops-row-main">
+            <span class="ops-dot ${sub.enabled === false ? '' : 'is-on'}"></span>
+            <span class="ops-url" title="${esc(sub.url || '')}">${esc(String(sub.url || '').replace(/^https?:\/\//, '').slice(0, 26))}</span>
+            <span class="ops-count">${Number(sub.count) || 0} 条</span>
+          </span>
+          <button class="btn btn-ghost btn-sm sv-sub-pull" data-id="${esc(sub.id)}" type="button">拉取</button>
         </div>`).join('')
-      : '还没有订阅';
+      : '<div class="ops-empty">还没有订阅</div>';
   }
 
   async function loadOps() {

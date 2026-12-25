@@ -161,40 +161,60 @@
           <div id="svJobs" class="muted small">暂无</div>
         </div>
 
-        <div class="card">
+        <div class="card ops-card">
           <div class="section-head">
-            <h2>求解端运维</h2>
+            <div>
+              <h2>求解端运维</h2>
+              <p class="muted small ops-sub">内核、代理池、订阅都在这里管；请求经本面板转发（<code>/api/solver/admin/*</code>），求解令牌不出服务端。</p>
+            </div>
             <div class="section-actions">
               <button id="svOpsRefreshBtn" class="btn btn-ghost" type="button">刷新</button>
             </div>
           </div>
-          <p class="muted small">求解服务自己的管理接口，经本面板转发（/api/solver/admin/*），求解令牌不出服务端。</p>
-          <div class="sv-ops">
-            <div class="sv-ops-col">
-              <h3>内核</h3>
-              <div id="svKernels" class="muted small">加载中…</div>
-              <div class="sv-form">
-                <button id="svKernelInstallBtn" class="btn btn-ghost" type="button">拉取最新内核</button>
-              </div>
-            </div>
-            <div class="sv-ops-col">
-              <h3>代理池</h3>
-              <div id="svProxies" class="muted small">加载中…</div>
-              <div class="sv-form">
-                <button id="svProxiesRefreshBtn" class="btn btn-ghost" type="button">立即刷新代理</button>
-              </div>
-              <textarea id="svCustomProxies" rows="4" placeholder="自定义代理，一行一个：socks5://user:pass@host:port"></textarea>
-              <button id="svCustomSaveBtn" class="btn btn-ghost" type="button">保存自定义代理</button>
-            </div>
-            <div class="sv-ops-col">
-              <h3>订阅</h3>
-              <div id="svSubs" class="muted small">加载中…</div>
-              <div class="sv-form">
+
+          <div class="ops-grid">
+            <section class="ops-tile">
+              <header class="ops-tile-head">
+                <span class="ops-ico">⚙</span>
+                <div><h3>内核</h3><p class="muted small">当前生效的求解内核与备用版本</p></div>
+              </header>
+              <div id="svKernels" class="ops-tile-body muted small">加载中…</div>
+              <footer class="ops-tile-foot">
+                <button id="svKernelInstallBtn" class="btn btn-ghost btn-sm" type="button">拉取最新内核</button>
+              </footer>
+            </section>
+
+            <section class="ops-tile">
+              <header class="ops-tile-head">
+                <span class="ops-ico">🌐</span>
+                <div><h3>代理池</h3><p class="muted small">求解内核按这里的出口顺序尝试</p></div>
+              </header>
+              <div id="svProxies" class="ops-tile-body muted small">加载中…</div>
+              <footer class="ops-tile-foot">
+                <button id="svProxiesRefreshBtn" class="btn btn-ghost btn-sm" type="button">立即刷新代理</button>
+              </footer>
+            </section>
+
+            <section class="ops-tile">
+              <header class="ops-tile-head">
+                <span class="ops-ico">📡</span>
+                <div><h3>订阅</h3><p class="muted small">从订阅地址拉取代理节点</p></div>
+              </header>
+              <div id="svSubs" class="ops-tile-body muted small">加载中…</div>
+              <footer class="ops-tile-foot ops-inline-form">
                 <input id="svSubUrl" placeholder="订阅地址 https://…" autocomplete="off">
-                <button id="svSubAddBtn" class="btn btn-ghost" type="button">添加</button>
-              </div>
-            </div>
+                <button id="svSubAddBtn" class="btn btn-ghost btn-sm" type="button">添加</button>
+              </footer>
+            </section>
           </div>
+
+          <details class="ops-advanced">
+            <summary>高级：自定义代理（一行一个）</summary>
+            <textarea id="svCustomProxies" rows="4" placeholder="socks5://user:pass@host:port"></textarea>
+            <div class="ops-advanced-actions">
+              <button id="svCustomSaveBtn" class="btn btn-ghost btn-sm" type="button">保存自定义代理</button>
+            </div>
+          </details>
         </div>
         </div><!-- /求解服务 -->
 
