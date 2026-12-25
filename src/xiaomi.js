@@ -332,10 +332,17 @@ export async function fetchProfile(ctx, account) {
     if (!userInfo || String(userInfo.userId) === '-1') return {};
     const grow = (userInfo.vipInfo && userInfo.vipInfo.growPointInfo) || {};
     const level = userInfo.userGrowLevelInfo || {};
+    // 等级徽章（图标 + 等级名）由小米下发图片地址，面板直接引用；非 http(s) 地址一律丢弃。
+    const icon = (value) => (typeof value === 'string' && /^https?:\/\//i.test(value) ? value : '');
     return {
       nickName: userInfo.miNikeName || userInfo.miNickName || '',
       point: Number.isFinite(Number(grow.points)) ? Number(grow.points) : (Number(level.point) || null),
       title: level.title || '',
+      level: Number.isFinite(Number(level.level)) ? Number(level.level) : null,
+      levelIcon: icon(level.levelIconLight),
+      levelIconDark: icon(level.levelIconDark),
+      levelIconShort: icon(level.easyLevelIconLight),
+      levelIconShortDark: icon(level.easyLevelIconDark),
       avatar: userInfo.avatar || userInfo.headImg || '',
     };
   } catch {

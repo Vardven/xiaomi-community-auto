@@ -13,7 +13,7 @@ import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from
 import { appendLog, createContext, getAccounts, getLogs, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, CREDENTIAL_RENEW_MS, CREDENTIAL_TTL_MS, fail, parseTime } from '../src/util.js';
 import {
-  buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
+  buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, fetchProfile, rsaPkcs1Encrypt,
 } from '../src/xiaomi.js';
 import {
   captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
@@ -1394,6 +1394,50 @@ test('面板结构：小米 ID 可点击复制完整 userId', () => {
   assert.match(js, /已复制小米 ID：/);
   assert.match(js, /event\.target\.closest\('\.uid-copy'\)/);
   assert.match(css, /\.uid-copy:hover/);
+});
+
+test('个人信息：读取成长等级图标，非 http(s) 图标地址被丢弃', async () => {
+  const ctx = {
+    fetch: async (url) => {
+      assert.match(String(url), /mineInfo/);
+      return jsonResponse({
+        status: 200, message: 'success',
+        entity: { userInfo: {
+          userId: '12345', miNikeName: '测试昵称', avatar: 'https://cdn.example/a.png',
+          vipInfo: { growPointInfo: { points: 2939 } },
+          userGrowLevelInfo: {
+            title: '高级成员', level: 9, point: 2939,
+            levelIconLight: 'https://cdn.vip-community.miui.com/x/level9.png',
+            levelIconDark: 'https://cdn.vip-community.miui.com/x/level9-dark.png',
+            easyLevelIconLight: 'https://cdn.vip-community.miui.com/x/level9-s.png',
+            easyLevelIconDark: 'javascript:alert(1)',
+          },
+        } },
+      });
+    },
+  };
+  const profile = await fetchProfile(ctx, { cookies: {}, apiBase: 'https://api.vip.miui.com' });
+  assert.equal(profile.title, '高级成员');
+  assert.equal(profile.level, 9);
+  assert.equal(profile.point, 2939);
+  assert.equal(profile.levelIcon, 'https://cdn.vip-community.miui.com/x/level9.png');
+  assert.equal(profile.levelIconDark, 'https://cdn.vip-community.miui.com/x/level9-dark.png');
+  assert.equal(profile.levelIconShort, 'https://cdn.vip-community.miui.com/x/level9-s.png');
+  assert.equal(profile.levelIconShortDark, '', '非 http(s) 的图标地址应被丢弃');
+});
+
+test('面板结构：成长等级显示小米社区等级图标，无图标时回退文字', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const css = readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  const xiaomi = readFileSync(path.join(root, 'src/xiaomi.js'), 'utf8');
+  assert.match(js, /class="level-badge"/);
+  assert.match(js, /prefers-color-scheme: dark/);
+  assert.match(js, /profile\.levelIconDark/);
+  assert.match(js, /profile\.title \? ` · \$\{esc\(profile\.title\)\}` : ''/);
+  assert.match(css, /\.level-badge img \{ height: 18px; width: auto; display: block; \}/);
+  assert.match(xiaomi, /levelIcon: icon\(level\.levelIconLight\)/);
+  assert.ok(xiaomi.includes('/^https?:\\/\\//i.test(value)'), '图标地址必须是 http(s)');
 });
 
 test('凭据保活：超过 12 小时未续期的账号被主动续期，失败保留原 passToken', async () => {
