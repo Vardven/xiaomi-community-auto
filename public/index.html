@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261225d">
+  <link rel="stylesheet" href="/styles.css?v=20261225e">
 </head>
 <body>
   <div id="app" class="app">
@@ -70,6 +70,16 @@
         <div class="section-head">
           <h2>小米账号 <span id="accountCount" class="muted"></span></h2>
           <div class="section-actions">
+            <div class="view-toggle" role="group" aria-label="账号展示方式">
+              <button type="button" data-acc-view="cards" aria-pressed="true" title="卡片视图" aria-label="卡片视图">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.2"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.2"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.2"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.2"/></svg>
+                卡片
+              </button>
+              <button type="button" data-acc-view="list" aria-pressed="false" title="列表视图" aria-label="列表视图">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.4" width="13" height="2.6" rx="1"/><rect x="1.5" y="6.7" width="13" height="2.6" rx="1"/><rect x="1.5" y="11" width="13" height="2.6" rx="1"/></svg>
+                列表
+              </button>
+            </div>
             <button id="wxHelpBtn" class="btn btn-ghost">小程序签到说明</button>
             <button id="importBtn" class="btn btn-ghost">手动导入</button>
             <button id="addBtn" class="btn btn-primary">＋ 扫码添加账号</button>
@@ -394,7 +404,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261225e"></script>
+  <script src="/app.js?v=20261225f"></script>
   <script src="/solver.js?v=20261225a"></script>
 </body>
 </html>
