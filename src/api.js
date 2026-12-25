@@ -16,6 +16,11 @@ import {
 } from './xiaomi.js';
 import { captchaConfig, isSelfHostedProvider, solveXiaomiCheckinToken } from './captcha.js';
 import {
+  solverAdminRequest, solverCancelJob, solverEgress, solverListJobs, solverOverview, solverProbe,
+  solverRegisterEgress, solverRunJob, solverUnregisterEgress, describeSolverError,
+} from './solver.js';
+import { normalizeTaskFlags, taskCatalog } from './tasks.js';
+import {
   deleteSettings, describeSettings, normalizeSettings, readSettings, writeSettings,
 } from './settings.js';
 import { AppError, beijingParts, CREDENTIAL_RENEW_MS, fail, isoNow, maskMiddle, ok, parseTime, randomId, randomString, timeText } from './util.js';
@@ -45,12 +50,8 @@ function sanitizeAccount(account, today) {
     minute: Number.isInteger(account.minute) ? account.minute : 0,
     time: timeText(Number.isInteger(account.hour) ? account.hour : 8, Number.isInteger(account.minute) ? account.minute : 0),
     windowHour: Number.isInteger(account.hour) ? account.hour : 8,
-    tasks: {
-      checkin: !account.tasks || account.tasks.checkin !== false,
-      wxCheckin: Boolean(account.tasks && account.tasks.wxCheckin),
-      browsePost: !account.tasks || account.tasks.browsePost !== false,
-      carrot: !account.tasks || account.tasks.carrot !== false,
-    },
+    tasks: Object.fromEntries(taskCatalog(account).map((t) => [t.key, t.enabled])),
+    taskList: taskCatalog(account),
     profile: account.profile || {},
     credError: account.credError || '',
     wxBound: Boolean(account.wxBound),
@@ -249,6 +250,65 @@ export async function handleApi(ctx, request, url) {
   if (path === '/api/settings' && method === 'DELETE') {
     await deleteSettings(ctx.kv);
     return ok(describeSettings(ctx, {}));
+  }
+
+  // ---- 求解服务代理（自建打码）：浏览器只跟本面板说话，SOLVER_TOKEN 永不下发前端 ----
+  if (path === '/api/solver/overview' && method === 'GET') {
+    return ok(await solverOverview(ctx));
+  }
+  if (path === '/api/solver/egress' && method === 'GET') {
+    return ok(await solverEgress(ctx));
+  }
+  if (path === '/api/solver/egress/register' && method === 'POST') {
+    const body = await readBody(request);
+    return ok(await solverRegisterEgress(ctx, {
+      name: String(body.name || '').trim(),
+      endpoint: String(body.endpoint || '').trim(),
+      kind: String(body.kind || 'node'),
+      ttlSec: Number(body.ttlSec) > 0 ? Number(body.ttlSec) : 600,
+    }));
+  }
+  if (path === '/api/solver/egress/probe' && method === 'POST') {
+    const body = await readBody(request);
+    return ok(await solverProbe(ctx, body.name ? String(body.name) : undefined));
+  }
+  if (path.startsWith('/api/solver/egress/') && method === 'DELETE') {
+    const name = decodeURIComponent(path.slice('/api/solver/egress/'.length));
+    return ok(await solverUnregisterEgress(ctx, name));
+  }
+  if (path === '/api/solver/jobs' && method === 'GET') {
+    return ok(await solverListJobs(ctx, url.searchParams.get('limit')));
+  }
+  if (path === '/api/solver/jobs' && method === 'POST') {
+    // 面板手动试跑一次「换签到 token」，用来验证手机出口链路
+    const body = await readBody(request);
+    try {
+      const result = await solverRunJob(ctx, 'xiaomi.checkin-token', {
+        k: body.k || undefined, locale: body.locale || 'zh_CN',
+        timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 60000,
+      }, { timeoutMs: 90000 });
+      return ok({ job: result.job, result: result.result });
+    } catch (err) {
+      throw new AppError('UPSTREAM', `试跑失败：${describeSolverError(err)}`, 502);
+    }
+  }
+  if (path.startsWith('/api/solver/jobs/') && method === 'GET') {
+    const id = decodeURIComponent(path.slice('/api/solver/jobs/'.length));
+    return ok(await solverAdminRequest(ctx, 'GET', `/v1/jobs/${encodeURIComponent(id)}`).then((r) => r.payload));
+  }
+  if (path.startsWith('/api/solver/jobs/') && method === 'DELETE') {
+    const id = decodeURIComponent(path.slice('/api/solver/jobs/'.length));
+    return ok(await solverCancelJob(ctx, id));
+  }
+  if (path.startsWith('/api/solver/admin/')) {
+    // 求解服务的 /api/* 管理接口（内核、代理、订阅、日志）原样透传
+    const sub = `/api/${path.slice('/api/solver/admin/'.length)}`;
+    const body = (method === 'GET' || method === 'HEAD') ? undefined : await readBody(request);
+    const { status, payload } = await solverAdminRequest(ctx, method, sub + (url.search || ''), body);
+    return new Response(JSON.stringify(payload), {
+      status: Number(status) || 200,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
   }
 
   if (path === '/api/accounts' && method === 'GET') {

@@ -602,7 +602,7 @@ $('resetSettingsBtn').addEventListener('click', async () => {
 });
 
 // ---------- 左侧分类导航 ----------
-const VIEWS = ['overview', 'logs', 'settings'];
+const VIEWS = ['overview', 'logs', 'solver', 'settings'];
 
 function switchView(view, { updateHash = true } = {}) {
   const target = VIEWS.includes(view) ? view : 'overview';
@@ -614,6 +614,7 @@ function switchView(view, { updateHash = true } = {}) {
   });
   $('runAllBtn').hidden = target !== 'overview';
   if (target === 'logs') loadLogs();
+  if (target === 'solver' && window.SolverPanel) window.SolverPanel.load();
   if (target === 'settings') loadSettings();
   if (updateHash && location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`);
 }
