@@ -131,6 +131,12 @@ function esc(text) {
   }[ch]));
 }
 
+// 卡片上的执行结果只放一行短提示，括号里的细节（跳转链、接口名等）留给「执行记录」里的完整日志
+function shortMessage(text, max = 64) {
+  const s = String(text || '').replace(/（[^（）]*）/g, '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
 function windowRange(hour) {
   const h = Number(hour) || 0;
   return `${String(h).padStart(2, '0')}:00 – ${String((h + 1) % 24).padStart(2, '0')}:00`;
@@ -272,9 +278,11 @@ function renderAccounts() {
       ? `<img class="avatar" src="${esc(profile.avatar)}" alt="">`
       : `<div class="avatar">${esc((account.name || '米').slice(0, 1))}</div>`;
     const last = account.lastRun;
+    const lastFull = (last && last.message) || '';
+    const lastShort = shortMessage(lastFull, 64);
     const lastHtml = last
-      ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(last.message || '')}
-          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(task.message || '')}</span>`).join('')}
+      ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(lastShort)}${lastShort !== lastFull ? ' <span class="last-more">完整日志见「执行记录」</span>' : ''}
+          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
         </div>`
       : '<div class="last-run">还没有执行过，可点「立即执行」试一次。</div>';
     return `
