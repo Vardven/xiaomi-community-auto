@@ -132,6 +132,96 @@ function esc(text) {
   }[ch]));
 }
 
+function windowRange(hour) {
+  const h = Number(hour) || 0;
+  return `${String(h).padStart(2, '0')}:00 – ${String((h + 1) % 24).padStart(2, '0')}:00`;
+}
+
+// 24 个整点时段 chip：任意容器里渲染一组，点选后把小时写回 hidden input
+function renderHourGrid(gridId, inputId) {
+  const grid = $(gridId);
+  const input = $(inputId);
+  if (!grid || !input) return;
+  grid.innerHTML = Array.from({ length: 24 }, (_, h) =>
+    `<button type="button" class="hour-chip" data-hour="${h}" aria-pressed="false">${String(h).padStart(2, '0')}–${String((h + 1) % 24).padStart(2, '0')}</button>`).join('');
+  grid.addEventListener('click', (event) => {
+    const chip = event.target.closest('.hour-chip');
+    if (!chip) return;
+    input.value = chip.dataset.hour;
+    syncHourGrid(gridId, inputId);
+  });
+  syncHourGrid(gridId, inputId);
+}
+
+function syncHourGrid(gridId, inputId) {
+  const grid = $(gridId);
+  const input = $(inputId);
+  if (!grid || !input) return;
+  grid.querySelectorAll('.hour-chip').forEach((chip) => {
+    const on = Number(chip.dataset.hour) === Number(input.value);
+    chip.classList.toggle('is-active', on);
+    chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+// 账号卡片上的时段选择弹层（单例，挂在 body 下）
+let windowPopTarget = null;
+function closeWindowPop() {
+  const pop = document.getElementById('windowPop');
+  if (pop) pop.hidden = true;
+  windowPopTarget = null;
+}
+function ensureWindowPop() {
+  let pop = document.getElementById('windowPop');
+  if (pop) return pop;
+  pop = document.createElement('div');
+  pop.id = 'windowPop';
+  pop.className = 'window-pop';
+  pop.hidden = true;
+  pop.innerHTML = `<div class="window-pop-head">选择每天的执行时段 <span class="muted">（北京时间）</span></div>
+    <div class="window-pop-grid">${Array.from({ length: 24 }, (_, h) =>
+      `<button type="button" class="wp-chip" data-hour="${h}">${String(h).padStart(2, '0')}–${String((h + 1) % 24).padStart(2, '0')}</button>`).join('')}</div>
+    <div class="window-pop-foot muted">每天在这个 1 小时里随机挑一个时间执行</div>`;
+  document.body.appendChild(pop);
+  pop.addEventListener('click', async (event) => {
+    const chip = event.target.closest('.wp-chip');
+    if (!chip || !windowPopTarget) return;
+    const id = windowPopTarget;
+    const hour = Number(chip.dataset.hour);
+    closeWindowPop();
+    try {
+      const data = await api(`/api/accounts/${id}`, { method: 'PATCH', body: { windowHour: hour } });
+      replaceAccount(data.account);
+      toast(`执行时段已改为 ${windowRange(hour)} 内随机`);
+    } catch (err) { toast(err.message); }
+  });
+  document.addEventListener('click', (event) => {
+    if (pop.hidden) return;
+    if (pop.contains(event.target) || event.target.closest('.window-input')) return;
+    closeWindowPop();
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeWindowPop(); });
+  window.addEventListener('resize', closeWindowPop);
+  return pop;
+}
+function openWindowPop(btn) {
+  const pop = ensureWindowPop();
+  const hour = Number(btn.dataset.hour || 0);
+  windowPopTarget = btn.closest('.account-card').dataset.id;
+  pop.querySelectorAll('.wp-chip').forEach((chip) => chip.classList.toggle('is-active', Number(chip.dataset.hour) === hour));
+  pop.hidden = false;
+  pop.style.left = '0px';
+  pop.style.top = '0px';
+  const rect = btn.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  let left = Math.min(rect.left, window.innerWidth - w - 12);
+  let top = rect.bottom + 8;
+  if (top + h > window.innerHeight - 12) top = Math.max(12, rect.top - h - 8);
+  pop.style.left = `${Math.max(12, left)}px`;
+  pop.style.top = `${top}px`;
+}
+
 function resultBadge(account) {
   if (account.credError) return '<span class="badge badge-bad">凭据不可用</span>';
   if (!account.enabled) return '<span class="badge">已停用</span>';
@@ -200,15 +290,29 @@ function renderAccounts() {
         ${resultBadge(account)}
       </div>
       <div class="account-controls">
-        <label>每天随机执行时段（北京时间）
-          <select class="window-input">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === account.windowHour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 内随机</option>`).join('')}</select>
-        </label>
-        <div class="switch-row">
-          <label><input type="checkbox" class="task-checkin" ${account.tasks.checkin ? 'checked' : ''}> 每日签到</label>
-          <label><input type="checkbox" class="task-wx" ${account.tasks.wxCheckin ? 'checked' : ''}> 小程序签到</label>
-          <label><input type="checkbox" class="task-browse" ${account.tasks.browsePost ? 'checked' : ''}> 浏览帖子</label>
-          <label><input type="checkbox" class="task-carrot" ${account.tasks.carrot ? 'checked' : ''}> 拔萝卜</label>
-          <label><input type="checkbox" class="enabled-input" ${account.enabled ? 'checked' : ''}> 启用定时</label>
+        <div class="control-row">
+          <div class="time-field">
+            <span class="field-label">每天随机执行时段（北京时间）</span>
+            <button class="window-input" type="button" data-hour="${account.windowHour}">
+              <span class="window-range">${windowRange(account.windowHour)}</span>
+              <span class="window-hint">内随机</span>
+              <span class="window-caret" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <label class="toggle toggle-enabled" title="关闭后定时任务不会自动执行">
+            <input type="checkbox" class="enabled-input" ${account.enabled ? 'checked' : ''}>
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span class="toggle-text">启用定时</span>
+          </label>
+        </div>
+        <div class="control-row task-row">
+          <span class="field-label">每日任务</span>
+          <div class="switch-row">
+            <label class="toggle"><input type="checkbox" class="task-checkin" ${account.tasks.checkin ? 'checked' : ''}><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-text">每日签到</span></label>
+            <label class="toggle"><input type="checkbox" class="task-wx" ${account.tasks.wxCheckin ? 'checked' : ''}><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-text">小程序签到</span></label>
+            <label class="toggle"><input type="checkbox" class="task-browse" ${account.tasks.browsePost ? 'checked' : ''}><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-text">浏览帖子</span></label>
+            <label class="toggle"><input type="checkbox" class="task-carrot" ${account.tasks.carrot ? 'checked' : ''}><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-text">拔萝卜</span></label>
+          </div>
         </div>
         <div class="account-actions">
           <button class="btn renew-btn${cred.needRenew ? ' need-renew' : ''}"${cred.needRenew ? ' title="凭据即将到期，建议点此续期"' : ''}>续期</button>
@@ -229,7 +333,7 @@ function renderAccounts() {
         const data = await api(`/api/accounts/${id}`, {
           method: 'PATCH',
           body: {
-            windowHour: Number(card.querySelector('.window-input').value),
+            windowHour: Number(card.querySelector('.window-input').dataset.hour),
             enabled: card.querySelector('.enabled-input').checked,
             tasks: {
               checkin: card.querySelector('.task-checkin').checked,
@@ -243,7 +347,8 @@ function renderAccounts() {
         toast('已保存，定时即时生效');
       } catch (err) { toast(err.message); }
     };
-    card.querySelectorAll('input, select').forEach((input) => input.addEventListener('change', save));
+    card.querySelectorAll('.toggle input').forEach((input) => input.addEventListener('change', save));
+    card.querySelector('.window-input').addEventListener('click', (event) => openWindowPop(event.currentTarget));
 
     card.querySelector('.run-btn').addEventListener('click', async (event) => {
       const btn = event.currentTarget;
@@ -517,7 +622,11 @@ async function pollQr(sessionId) {
   }
 }
 
-function openModal(id) { $(id).hidden = false; }
+function openModal(id) {
+  if (id === 'qrModal') { $('qrTime').value = '0'; syncHourGrid('qrTimeGrid', 'qrTime'); }
+  if (id === 'importModal') { $('importTime').value = '0'; syncHourGrid('importTimeGrid', 'importTime'); }
+  $(id).hidden = false;
+}
 function closeModal(id) {
   $(id).hidden = true;
   if (id === 'qrModal') {
@@ -800,11 +909,6 @@ $('wxCheckBtn').addEventListener('click', async (event) => {
   btn.disabled = false;
 });
 
-// 扫码/导入弹窗的时段下拉（24 个整点时段，段内随机执行）
-for (const id of ['qrTime', 'importTime']) {
-  const el = $(id);
-  if (el && el.tagName === 'SELECT') {
-    el.innerHTML = Array.from({ length: 24 }, (_, h) =>
-      `<option value="${h}" ${h === 0 ? 'selected' : ''}>${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 内随机</option>`).join('');
-  }
-}
+// 扫码/导入弹窗的时段选择（24 个整点时段 chip，段内随机执行）
+renderHourGrid('qrTimeGrid', 'qrTime');
+renderHourGrid('importTimeGrid', 'importTime');
