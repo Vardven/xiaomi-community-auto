@@ -1384,7 +1384,7 @@ test('面板结构：账号卡片展示凭据到期时间并高亮待续期', ()
   assert.match(run, /CREDENTIAL_RENEW_MS/, '自动续期阈值与到期提示必须共用同一常量');
 });
 
-test('凭据保活：超过 12 小时未续期的启用账号被主动续期，失败保留原 passToken', async () => {
+test('凭据保活：超过 12 小时未续期的账号被主动续期，失败保留原 passToken', async () => {
   const kv = memKv();
   const calls = [];
   const ctx = createContext({ MI_KV: kv }, async (url) => {
@@ -1396,12 +1396,12 @@ test('凭据保活：超过 12 小时未续期的启用账号被主动续期，�
   await putAccounts(ctx, [
     { id: 'acc_old', name: '旧凭据', userId: '1', passToken: 'pt-old', passTokenRefreshedAt: ago(13), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
     { id: 'acc_new', name: '新凭据', userId: '2', passToken: 'pt-new', passTokenRefreshedAt: ago(1), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
-    { id: 'acc_off', name: '已停用', userId: '3', passToken: 'pt-off', passTokenRefreshedAt: '', enabled: false, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+    { id: 'acc_off', name: '无凭据', userId: '3', passToken: '', passTokenRefreshedAt: '', enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
   ]);
   const before = await getAccounts(ctx);
   const oldBefore = before.find((a) => a.id === 'acc_old').passTokenRefreshedAt;
   const results = await keepaliveCredentials(ctx, before);
-  assert.equal(results.length, 1, '只续期启用且超过 12 小时的账号');
+  assert.equal(results.length, 1, '只续期超过 12 小时且有凭据的账号');
   assert.equal(results[0].accountId, 'acc_old');
   assert.equal(results[0].ok, false);
   assert.ok(calls.length > 0 && calls.every((u) => u.includes('miui.com') || u.includes('xiaomi.com')), '只应访问小米登录/SSO 接口');

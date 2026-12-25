@@ -29,14 +29,15 @@ async function ensureCookies(ctx, account) {
 
 /**
  * 凭据保活：passToken / 社区 Cookie 约 24 小时失效，Cron 每 5 分钟检查一次，
- * 超过 CREDENTIAL_RENEW_MS（12 小时）没续期的启用账号主动换一次新凭据（只换凭据，不跑任务）。
+ * 超过 CREDENTIAL_RENEW_MS（12 小时）没续期的账号主动换一次新凭据（只换凭据，不跑任务）。
+ * 停用（enabled:false）的账号也续期：暂停的是定时任务，凭据过期后重新启用还得重新扫码。
  * 返回本次尝试续期的账号结果；没有需要续期的账号时返回空数组。
  */
 export async function keepaliveCredentials(ctx, accounts) {
   const now = ctx.now();
   const results = [];
   for (const account of accounts) {
-    if (account.enabled === false || !account.passToken || !account.userId) continue;
+    if (!account.passToken || !account.userId) continue;
     const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
     if (now - refreshedAt < CREDENTIAL_RENEW_MS) continue;
     try {
