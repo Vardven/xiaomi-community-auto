@@ -854,6 +854,8 @@ export function adoptCookies(account, cookies) {
   }
   if (cookies && cookies.passToken) account.passToken = cookies.passToken;
   account.passTokenRefreshedAt = new Date().toISOString();
+  // 凭据刚刷新过，之前记录的「自动续期失败」已过期，清掉（卡片上不再显示旧失败）
+  if (account.lastRenew) account.lastRenew = null;
   if (cookies && cookies.cUserId) account.cUserId = cookies.cUserId;
   return account;
 }
