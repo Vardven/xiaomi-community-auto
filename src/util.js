@@ -161,5 +161,7 @@ export function maskMiddle(value, keep = 4) {
   return `${s.slice(0, keep)}***${s.slice(-keep)}`;
 }
 
-// passToken 滚动续期周期：run.js 的自动续期阈值与面板的到期提示共用同一口径。
-export const CREDENTIAL_RENEW_MS = 7 * 24 * 3600 * 1000;
+// 实测（2026-12-25）：社区 Cookie 与 passToken 都在换到后约 24 小时失效。
+// 每 12 小时主动滚动续期一次，留 12 小时余量；面板按 24 小时展示有效期。
+export const CREDENTIAL_RENEW_MS = 12 * 3600 * 1000;
+export const CREDENTIAL_TTL_MS = 24 * 3600 * 1000;

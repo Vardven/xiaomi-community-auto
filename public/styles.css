@@ -224,8 +224,9 @@ input[type="text"], input[type="password"], input[type="time"] {
 /* 弹窗里的 24 时段选择 */
 .hour-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0 4px; }
 @media (max-width: 420px) { .hour-grid { grid-template-columns: repeat(4, 1fr); } }
-.last-run { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.last-run { margin-top: 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .last-run .task-line { display: block; }
+.last-more { font-size: 12px; color: var(--muted); opacity: .85; white-space: nowrap; }
 
 /* ---------- 执行记录：筛选 / 搜索 / 删除 ---------- */
 .logs-head { align-items: flex-start; margin-top: 4px; }

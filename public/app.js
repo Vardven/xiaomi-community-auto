@@ -131,6 +131,12 @@ function esc(text) {
   }[ch]));
 }
 
+// 卡片上的执行结果只放一行短提示，括号里的细节（跳转链、接口名等）留给「执行记录」里的完整日志
+function shortMessage(text, max = 64) {
+  const s = String(text || '').replace(/（[^（）]*）/g, '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
 function windowRange(hour) {
   const h = Number(hour) || 0;
   return `${String(h).padStart(2, '0')}:00 – ${String((h + 1) % 24).padStart(2, '0')}:00`;
@@ -231,15 +237,16 @@ function resultBadge(account) {
   return '<span class="badge">今日待执行</span>';
 }
 
-// 凭据到期：以最近一次滚动续期时间 + 7 天估算，与后端自动续期阈值一致
+// 凭据到期：实测换到后约 24 小时失效，系统每 12 小时自动滚动续期一次
 function credentialState(account) {
   const due = Date.parse(account.credentialDueAt || '');
   if (!Number.isFinite(due)) return { key: 'unknown', needRenew: false, tail: '点「续期」可刷新并重新计时' };
   const diff = due - Date.now();
-  if (diff <= 0) return { key: 'expired', needRenew: true, tail: '已到期，建议续期' };
-  const days = Math.floor(diff / 86400000);
-  if (days < 1) return { key: 'soon', needRenew: true, tail: `剩余约 ${Math.max(1, Math.ceil(diff / 3600000))} 小时` };
-  return { key: days <= 2 ? 'soon' : 'ok', needRenew: days <= 2, tail: `剩余 ${days} 天` };
+  if (diff <= 0) return { key: 'expired', needRenew: true, tail: '已过期，点「续期」或重新扫码' };
+  const hours = Math.ceil(diff / 3600000);
+  if (hours <= 2) return { key: 'soon', needRenew: true, tail: `剩余约 ${hours} 小时，点「续期」立即刷新` };
+  if (hours <= 8) return { key: 'soon', needRenew: false, tail: `剩余约 ${hours} 小时` };
+  return { key: 'ok', needRenew: false, tail: `剩余约 ${hours} 小时` };
 }
 
 function credentialLine(account) {
@@ -247,7 +254,7 @@ function credentialLine(account) {
   const when = state.key === 'unknown'
     ? '凭据到期时间：未知'
     : `凭据有效期至 ${beijingText(account.credentialDueAt)}`;
-  const title = '按 7 天滚动续期估算；到期后定时任务会自动续期，也可点「续期」立即刷新';
+  const title = '凭据约 24 小时有效；系统每 12 小时自动续期一次，也可点「续期」立即刷新';
   return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
 }
 
@@ -272,9 +279,11 @@ function renderAccounts() {
       ? `<img class="avatar" src="${esc(profile.avatar)}" alt="">`
       : `<div class="avatar">${esc((account.name || '米').slice(0, 1))}</div>`;
     const last = account.lastRun;
+    const lastFull = (last && last.message) || '';
+    const lastShort = shortMessage(lastFull, 64);
     const lastHtml = last
-      ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(last.message || '')}
-          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(task.message || '')}</span>`).join('')}
+      ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(lastShort)}${lastShort !== lastFull ? ' <span class="last-more">完整日志见「执行记录」</span>' : ''}
+          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
         </div>`
       : '<div class="last-run">还没有执行过，可点「立即执行」试一次。</div>';
     return `
