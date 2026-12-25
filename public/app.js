@@ -148,6 +148,28 @@ function toast(message) {
   toast.timer = setTimeout(() => { el.hidden = true; }, 3200);
 }
 
+// 复制文本：优先 Clipboard API，非安全上下文或权限被拒时退回 execCommand
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* 退回 execCommand */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-1000px';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
 function esc(text) {
   return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -315,7 +337,7 @@ function renderAccounts() {
         ${avatar}
         <div class="account-title">
           <div class="name">${esc(account.name)}</div>
-          <div class="sub">小米 ID ${esc(account.userIdMasked)} · ${pointText}</div>
+          <div class="sub"><button type="button" class="uid-copy" data-uid="${esc(account.userId || '')}" title="点击复制完整小米 ID">小米 ID ${esc(account.userIdMasked)}</button> · ${pointText}</div>
           ${credentialLine(account)}
         </div>
         ${resultBadge(account)}
@@ -843,6 +865,16 @@ $('runAllBtn').addEventListener('click', async (event) => {
   } catch (err) { toast(err.message); }
   btn.disabled = false;
   btn.textContent = '立即全部执行';
+});
+
+$('accountList').addEventListener('click', async (event) => {
+  const btn = event.target.closest('.uid-copy');
+  if (!btn) return;
+  event.preventDefault();
+  const uid = btn.dataset.uid || '';
+  if (!uid) { toast('该账号没有小米 ID'); return; }
+  const copied = await copyText(uid);
+  toast(copied ? `已复制小米 ID：${uid}` : `复制失败，请手动复制：${uid}`);
 });
 
 $('addBtn').addEventListener('click', () => openModal('qrModal'));
