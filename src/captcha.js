@@ -10,6 +10,7 @@
 // 流程：提交任务 -> 轮询结果 -> 等待 2~3 秒模拟人工操作间隔。
 
 import { AppError, sleep } from './util.js';
+import { solveXiaomiCheckinTokenViaSolver } from './solver.js';
 
 // 自建打码服务的 provider 别名
 const SELF_HOSTED_PROVIDERS = new Set(['selfhosted', 'self-hosted', 'solver', 'local', 'custom']);
@@ -332,15 +333,35 @@ const XIAOMI_CHECKIN_K = '3dc42a135a8d45118034d1ab68213073';
  * 用于 Cloudflare Worker 等境外出口（境外出口直接请求小米会 100% 落到 t=4 reCAPTCHA）。
  * 返回签到 token 字符串。
  */
+/**
+ * 通过自建求解服务完成小米签到人机校验并换回签到 token。
+ *
+ * v1 走作业协议（提交 -> 轮询），见 src/solver.js：
+ *   POST /v1/jobs {type:'xiaomi.checkin-token'} -> jobId -> GET /v1/jobs/{id}
+ * 如果求解端还是旧版（没有 /v1/*），自动回退到旧的同步接口 POST /xiaomi/checkin-token。
+ * 返回签到 token 字符串。
+ */
 export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}) {
   const config = captchaConfig(ctx);
-  if (!SELF_HOSTED_PROVIDERS.has(config.provider)) {
+  if (!isSelfHostedProvider(config.provider)) {
     throw new Error(`小米签到中继仅支持自建求解服务（当前：${config.provider}）`);
   }
   if (!config.apiKey) {
     throw new Error('未配置 CAPTCHA_API_KEY（自建求解服务的访问令牌）');
   }
   const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 80000));
+  try {
+    return await solveXiaomiCheckinTokenViaSolver(ctx, { k, locale, timeoutMs: totalMs });
+  } catch (err) {
+    if (err && err.solverCode === 'E_LEGACY') {
+      return legacyXiaomiCheckinToken(ctx, config, { k, locale, totalMs });
+    }
+    throw err;
+  }
+}
+
+/** 旧版求解服务的同步接口，仅在 /v1/jobs 返回 404 时使用。 */
+async function legacyXiaomiCheckinToken(ctx, config, { k, locale, totalMs }) {
   // 给自建服务留 8 秒余量，保证它在客户端超时前返回失败明细。
   const serverMs = Math.max(15000, Math.min(90000, totalMs - 8000));
   const { status, data } = await fetchJson(ctx, `${config.apiBase}/xiaomi/checkin-token`, {
@@ -351,7 +372,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}
   const token = String((data && (data.token || (data.data && data.data.token))) || '').trim();
   if (data && data.success && token) return token;
   const tried = Array.isArray(data && data.tried)
-    ? `（${data.tried.map((item) => `${item.proxy || '?'}: ${item.error || '失败'}`).join('；')}）`
+    ? `（${data.tried.map((item) => `${item.proxy || item.egress || '?'}: ${item.error || '失败'}`).join('；')}）`
     : '';
   const reason = (data && data.error) || `HTTP ${status}`;
   throw new Error(`自建签到求解服务失败：${reason}${tried}`);

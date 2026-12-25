@@ -340,3 +340,18 @@ footer { margin-top: 28px; text-align: center; }
 }
 
 [hidden] { display: none !important; }
+
+/* ---------- 求解服务页 ---------- */
+.sv-kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--line, rgba(0,0,0,.08)); font-size: 13px; }
+.sv-kv:last-child { border-bottom: 0; }
+.sv-kv span { color: var(--muted); }
+.sv-kv b { font-weight: 600; word-break: break-all; text-align: right; }
+.sv-egress-card { padding: 12px 14px; }
+.sv-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.sv-form input, .sv-form select { flex: 1 1 180px; min-width: 140px; padding: 8px 10px; border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 8px; font: inherit; }
+.sv-job { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line, rgba(0,0,0,.08)); font-size: 13px; }
+.sv-job:last-child { border-bottom: 0; }
+
+.sv-ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.sv-ops-col h3 { font-size: 14px; margin: 0 0 8px; }
+.sv-ops-col textarea { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 8px; font: inherit; font-size: 13px; }

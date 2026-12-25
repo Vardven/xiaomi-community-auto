@@ -3,7 +3,8 @@
 // -> 只跑「已启用且未完成」的任务 -> 回读成长值 -> 写回账号 lastRun + 执行日志。
 
 import { appendLog, getAccounts, putAccounts } from './store.js';
-import { TASK_DEFS, adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile } from './xiaomi.js';
+import { adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile } from './xiaomi.js';
+import { enabledTasks } from './tasks.js';
 import { beijingParts, CREDENTIAL_RENEW_MS, isoNow, randomId, sleep } from './util.js';
 
 async function ensureCookies(ctx, account) {
@@ -54,10 +55,8 @@ export async function runAccount(ctx, account, options = {}) {
       daily = await fetchDailyTasks(ctx, account);
     }
 
-    const enabledDefs = TASK_DEFS.filter((def) => {
-      if (def.key === 'wxCheckin') return Boolean(account.tasks && account.tasks.wxCheckin);
-      return !account.tasks || account.tasks[def.key] !== false;
-    });
+    // 任务开关统一由 tasks.js 决定（账号自己的 tasks 覆盖默认值）
+    const enabledDefs = enabledTasks(account);
     if (!enabledDefs.length) {
       entry.result = 'skipped';
       entry.message = '该账号未启用任何任务';

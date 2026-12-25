@@ -30,6 +30,7 @@
         <div class="nav-title">工作台</div>
         <button class="nav-item active" data-view="overview" type="button"><span class="nav-icon" aria-hidden="true">▤</span>账号概览<span class="nav-badge" id="navAccountCount">0</span></button>
         <button class="nav-item" data-view="logs" type="button"><span class="nav-icon" aria-hidden="true">≡</span>执行记录<span class="nav-badge" id="navLogCount">0</span></button>
+        <button class="nav-item" data-view="solver" type="button"><span class="nav-icon" aria-hidden="true">◈</span>求解服务<span class="nav-badge" id="navSolverState"></span></button>
         <button class="nav-item" data-view="settings" type="button"><span class="nav-icon" aria-hidden="true">⚙</span>设置</button>
       </div>
     </aside>
@@ -106,6 +107,96 @@
         </div>
         <div id="logList" class="log-list"></div>
         </div><!-- /执行记录 -->
+
+        <div id="view-solver" class="view" hidden>
+        <div class="section-head">
+          <div>
+            <h1 class="page-title">求解服务</h1>
+            <p class="muted small">自建极验求解服务（miclub-checkin-solver）的状态、出口池与作业。令牌留在服务端，这里只做代理。</p>
+          </div>
+          <div class="section-actions">
+            <button id="svRefreshBtn" class="btn btn-ghost" type="button">刷新</button>
+          </div>
+        </div>
+
+        <div id="svBanner" class="banner" hidden></div>
+
+        <div class="card">
+          <h2>服务状态</h2>
+          <div id="svHealth" class="muted small">加载中…</div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2>出口池</h2>
+            <div class="section-actions">
+              <button id="svProbeAllBtn" class="btn btn-ghost" type="button">全部探活</button>
+            </div>
+          </div>
+          <p class="muted small">求解必须从中国大陆 IP 出去。出口来自代理节点文件 / 代理订阅 / 手机出口 App（SSH 反向隧道把手机网络映射成服务器上的 127.0.0.1:10808）。</p>
+          <div id="svEgressList" class="account-list"></div>
+          <div class="section-head"><h3>登记一个出口</h3></div>
+          <div class="sv-form">
+            <input id="svEgressName" placeholder="名称，如 phone-1" autocomplete="off">
+            <input id="svEgressEndpoint" placeholder="host:port，如 127.0.0.1:10808" autocomplete="off">
+            <select id="svEgressKind">
+              <option value="phone">手机出口</option>
+              <option value="node">代理节点</option>
+            </select>
+            <button id="svEgressAddBtn" class="btn btn-primary" type="button">登记</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head"><h2>试跑一次</h2></div>
+          <p class="muted small">提交一个「换签到 token」作业，走完整条链路：求解服务 → 大陆出口 → 极验点选 → 小米 verify。用来确认手机出口是否真的可用。</p>
+          <div class="section-actions">
+            <button id="svTryBtn" class="btn btn-primary" type="button">试跑换 token</button>
+            <span id="svTryResult" class="muted small"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head"><h2>最近作业</h2></div>
+          <div id="svJobs" class="muted small">暂无</div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2>求解端运维</h2>
+            <div class="section-actions">
+              <button id="svOpsRefreshBtn" class="btn btn-ghost" type="button">刷新</button>
+            </div>
+          </div>
+          <p class="muted small">求解服务自己的管理接口，经本面板转发（/api/solver/admin/*），求解令牌不出服务端。</p>
+          <div class="sv-ops">
+            <div class="sv-ops-col">
+              <h3>内核</h3>
+              <div id="svKernels" class="muted small">加载中…</div>
+              <div class="sv-form">
+                <button id="svKernelInstallBtn" class="btn btn-ghost" type="button">拉取最新内核</button>
+              </div>
+            </div>
+            <div class="sv-ops-col">
+              <h3>代理池</h3>
+              <div id="svProxies" class="muted small">加载中…</div>
+              <div class="sv-form">
+                <button id="svProxiesRefreshBtn" class="btn btn-ghost" type="button">立即刷新代理</button>
+              </div>
+              <textarea id="svCustomProxies" rows="4" placeholder="自定义代理，一行一个：socks5://user:pass@host:port"></textarea>
+              <button id="svCustomSaveBtn" class="btn btn-ghost" type="button">保存自定义代理</button>
+            </div>
+            <div class="sv-ops-col">
+              <h3>订阅</h3>
+              <div id="svSubs" class="muted small">加载中…</div>
+              <div class="sv-form">
+                <input id="svSubUrl" placeholder="订阅地址 https://…" autocomplete="off">
+                <button id="svSubAddBtn" class="btn btn-ghost" type="button">添加</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div><!-- /求解服务 -->
 
         <div id="view-settings" class="view" hidden>
         <div class="section-head">
@@ -281,5 +372,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/app.js?v=20261221f"></script>
+  <script src="/solver.js?v=20261225a"></script>
 </body>
 </html>

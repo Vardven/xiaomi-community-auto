@@ -487,74 +487,85 @@ test('极验打码：selfhosted 服务报错时明确失败', async () => {
   );
 });
 
-test('小米签到中继：selfhosted 调 /xiaomi/checkin-token 拿 token', async () => {
+
+// ---- v1 协议假求解端（POST /v1/jobs -> GET /v1/jobs/{id}）----
+function v1Solver({ token = 'relay-token', egress = '1.2.3.4:2000', fail = null, onJob = null } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
     calls.push({ url: u, init });
-    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
-      assert.equal(init.method, 'POST');
-      assert.equal(init.headers['x-auth-token'], 'solver-token');
-      const body = JSON.parse(String(init.body || '{}'));
-      assert.equal(body.k, '3dc42a135a8d45118034d1ab68213073');
-      assert.equal(body.locale, 'zh_CN');
-      assert.equal(body.timeoutMs, 72000);
-      return jsonResponse({ success: true, token: 'relay-token-1', proxy: '1.2.3.4:2000' });
+    if (u === 'http://solver.example:8880/v1/jobs' && init.method === 'POST') {
+      if (onJob) onJob(JSON.parse(String(init.body || '{}')), init);
+      return jsonResponse({ ok: true, data: { job: { id: 'job_test1', type: 'xiaomi.checkin-token', state: 'queued' }, reused: false } });
+    }
+    if (u === 'http://solver.example:8880/v1/jobs/job_test1') {
+      if (fail) return jsonResponse({ ok: true, data: { job: { id: 'job_test1', state: 'failed', error: fail } } });
+      return jsonResponse({ ok: true, data: { job: { id: 'job_test1', state: 'done', result: { token, egress, elapsedMs: 1234 } } } });
     }
     throw new Error(`未模拟的请求：${u}`);
   };
+  return { calls, fetchImpl };
+}
+
+test('小米签到中继：selfhosted 走 /v1 作业协议拿 token', async () => {
+  const { calls, fetchImpl } = v1Solver({
+    token: 'relay-token-1',
+    onJob: (body, init) => {
+      assert.equal(init.headers['x-auth-token'], 'solver-token');
+      assert.equal(body.type, 'xiaomi.checkin-token');
+      assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
+      assert.equal(body.params.locale, 'zh_CN');
+      assert.equal(body.params.timeoutMs, 70000);
+    },
+  });
   const ctx = createContext({
     MI_KV: memKv(),
     CAPTCHA_PROVIDER: 'selfhosted',
     CAPTCHA_API_KEY: 'solver-token',
     CAPTCHA_API_BASE: 'http://solver.example:8880',
+    SOLVER_POLL_INTERVAL_MS: '10',
   }, fetchImpl);
   const token = await solveXiaomiCheckinToken(ctx, {});
   assert.equal(token, 'relay-token-1');
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].url.endsWith('/v1/jobs'));
 });
 
 test('签到 token：selfhosted 直接走自建中继，不再直连小米 data/verify', async () => {
-  const calls = [];
-  const fetchImpl = async (url, init = {}) => {
-    const u = String(url);
-    calls.push(u);
-    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
-      const body = JSON.parse(String(init.body || '{}'));
-      assert.equal(body.timeoutMs, 77000);
-      return jsonResponse({ success: true, token: 'relay-token-2' });
-    }
-    throw new Error(`未模拟的请求：${u}`);
-  };
+  const { calls, fetchImpl } = v1Solver({
+    token: 'relay-token-2',
+    onJob: (body) => { assert.equal(body.params.timeoutMs, 75000); },
+  });
   const ctx = createContext({
     MI_KV: memKv(),
     CAPTCHA_PROVIDER: 'selfhosted',
     CAPTCHA_API_KEY: 'solver-token',
     CAPTCHA_API_BASE: 'http://solver.example:8880',
     CHECKIN_SOLVER_TIMEOUT_MS: '85000',
+    SOLVER_POLL_INTERVAL_MS: '10',
   }, fetchImpl);
   const token = await fetchCheckinToken(ctx);
   assert.equal(token, 'relay-token-2');
-  assert.deepEqual(calls, ['http://solver.example:8880/xiaomi/checkin-token']);
+  assert.deepEqual(calls.map((c) => c.url), [
+    'http://solver.example:8880/v1/jobs',
+    'http://solver.example:8880/v1/jobs/job_test1',
+  ]);
 });
 
-test('签到 token：自建中继失败时明确报错并保留代理尝试明细', async () => {
-  const fetchImpl = async (url) => {
-    const u = String(url);
-    if (u === 'http://solver.example:8880/xiaomi/checkin-token') {
-      return jsonResponse({
-        success: false,
-        error: 'all proxies failed',
-        tried: [{ proxy: '1.2.3.4:2000', error: '未等到小米 verify 响应' }],
-      });
-    }
-    throw new Error(`未模拟的请求：${u}`);
-  };
+test('签到 token：自建中继失败时明确报错并保留出口尝试明细', async () => {
+  const { fetchImpl } = v1Solver({
+    fail: {
+      code: 'E_EGRESS_FAIL',
+      message: 'all proxies failed',
+      detail: { tried: [{ egress: '1.2.3.4:2000', error: '未等到小米 verify 响应' }] },
+    },
+  });
   const ctx = createContext({
     MI_KV: memKv(),
     CAPTCHA_PROVIDER: 'selfhosted',
     CAPTCHA_API_KEY: 'solver-token',
     CAPTCHA_API_BASE: 'http://solver.example:8880',
+    SOLVER_POLL_INTERVAL_MS: '10',
   }, fetchImpl);
   await assert.rejects(
     () => fetchCheckinToken(ctx),
@@ -812,12 +823,16 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
     calls.push({ url: u, init });
-    if (u === 'https://solver.example/xiaomi/checkin-token') {
+    if (u === 'https://solver.example/v1/jobs' && init.method === 'POST') {
       const body = JSON.parse(String(init.body || '{}'));
-      assert.equal(body.k, '3dc42a135a8d45118034d1ab68213073');
-      assert.equal(body.locale, 'zh_CN');
+      assert.equal(body.type, 'xiaomi.checkin-token');
+      assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
+      assert.equal(body.params.locale, 'zh_CN');
       assert.equal(init.headers['x-auth-token'], 'solver-key');
-      return jsonResponse({ success: true, token: 'relay-token-local', proxy: '127.0.0.1:1080' });
+      return jsonResponse({ ok: true, data: { job: { id: 'job_local', state: 'queued' }, reused: false } });
+    }
+    if (u === 'https://solver.example/v1/jobs/job_local') {
+      return jsonResponse({ ok: true, data: { job: { id: 'job_local', state: 'done', result: { token: 'relay-token-local', egress: '127.0.0.1:1080' } } } });
     }
     throw new Error(`未模拟的请求：${u}`);
   };
@@ -830,6 +845,7 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
     CAPTCHA_API_KEY: 'solver-key',
     CAPTCHA_DELAY_MIN_MS: '0',
     CAPTCHA_DELAY_MAX_MS: '0',
+    SOLVER_POLL_INTERVAL_MS: '10',
   }, fetchImpl);
   const setupReq = new Request('https://panel.example/api/setup', {
     method: 'POST',
@@ -873,15 +889,16 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
   assert.equal(solved.data.ok, true);
   assert.equal(solved.data.data.token, 'relay-token-local');
   assert.equal(solved.data.data.verifyUrl, undefined, 'selfhosted 下直接返回 token，不再让浏览器做 JSONP');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, 'https://solver.example/xiaomi/checkin-token');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://solver.example/v1/jobs');
+  assert.equal(calls[1].url, 'https://solver.example/v1/jobs/job_local');
 
   const bad = await call('/api/accounts/acc_1/checkin/solve', {
     captchaUrl: 'https://evil.example/check.html?t=7&c=a&l=b',
   });
   assert.equal(bad.data.ok, false);
   assert.equal(bad.data.error.code, 'BAD_REQUEST');
-  assert.equal(calls.length, 1, '非法验证页 URL 不应触发中继请求');
+  assert.equal(calls.length, 2, '非法验证页 URL 不应触发中继请求');
 });
 
 test('浏览器本地验证：/run 使用传入 token，不再请求 /captcha/v2/data', async () => {
@@ -1171,7 +1188,7 @@ test('面板结构：左侧分类导航与右侧视图一一对应，DOM 引用�
   const views = [...html.matchAll(/id="view-([a-z]+)"/g)].map((m) => m[1]);
   const navs = [...html.matchAll(/data-view="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(views.sort(), navs.sort(), '每个分类都要有对应的内容区');
-  assert.deepEqual(views, ['logs', 'overview', 'settings']);
+  assert.deepEqual(views, ['logs', 'overview', 'settings', 'solver']);
   assert.match(html, /id="sidebar"[^>]*hidden/);
   assert.match(js, /function switchView\(/);
   assert.match(js, /function initNav\(/);

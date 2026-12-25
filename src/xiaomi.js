@@ -896,38 +896,6 @@ export async function doCarrotPull(ctx, account) {
   return { growth: 0, message: tip };
 }
 
-export const TASK_DEFS = [
-  {
-    key: 'checkin',
-    label: '每日签到',
-    match: (name) => name.includes('签到') && !name.includes('小程序'),
-    run: (ctx, account, options) => {
-      const tokens = (options && options.checkinTokens) || {};
-      const token = tokens[account.id] || tokens['*'] || (options && options.checkinToken) || '';
-      return doCheckin(ctx, account, token);
-    },
-  },
-  {
-    key: 'wxCheckin',
-    label: '小程序签到',
-    // 每日任务列表里一般没有这一项，match 只用于列表里出现时识别已完成
-    match: (name) => name.includes('小程序'),
-    run: (ctx, account) => doWxCheckin(ctx, account),
-  },
-  {
-    key: 'browsePost',
-    label: '浏览帖子超过10秒',
-    match: (name) => name.includes('浏览帖子'),
-    run: (ctx, account, options) => doBrowsePost(ctx, account, options && options.browseWaitMs),
-  },
-  {
-    key: 'carrot',
-    label: '拔萝卜',
-    match: (name) => name.includes('萝卜'),
-    run: (ctx, account) => doCarrotPull(ctx, account),
-  }
-];
-
 /** 把换到的社区 Cookie 落到账号上，并同步小米滚动续期后的 passToken。 */
 export function adoptCookies(account, cookies) {
   account.cookies = cookies || {};
