@@ -317,8 +317,11 @@ function renderAccounts() {
   $('accountList').innerHTML = accounts.map((account) => {
     const profile = account.profile || {};
     const cred = credentialState(account);
+    const levelBadge = profile.levelIcon
+      ? `<picture class="level-badge">${profile.levelIconDark ? `<source media="(prefers-color-scheme: dark)" srcset="${esc(profile.levelIconDark)}">` : ''}<img src="${esc(profile.levelIcon)}" alt="${esc(profile.title || '成长等级')}" title="${esc(profile.title || '')}" loading="lazy"></picture>`
+      : (profile.title ? ` · ${esc(profile.title)}` : '');
     const pointText = profile.point !== null && profile.point !== undefined
-      ? `成长值 ${esc(profile.point)}${profile.title ? ` · ${esc(profile.title)}` : ''}`
+      ? `成长值 ${esc(profile.point)}${levelBadge}`
       : '成长值未知（点刷新读取）';
     const avatar = profile.avatar
       ? `<img class="avatar" src="${esc(profile.avatar)}" alt="">`
