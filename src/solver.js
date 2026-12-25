@@ -19,7 +19,7 @@ import { AppError, sleep } from './util.js';
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 const DEFAULT_TIMEOUT_MS = 90000;
 const MIN_JOB_BUDGET_MS = 20000;
-const MAX_JOB_BUDGET_MS = 100000;
+const MAX_JOB_BUDGET_MS = 120000;
 // 长轮询一次最多挂 25 秒（求解端 MAX_JOB_WAIT_SEC 同步限制）。
 const MAX_LONG_POLL_SEC = 25;
 const MAX_POLL_INTERVAL_MS = 8000;
@@ -46,7 +46,7 @@ export function solverConfig(ctx) {
   const apiBase = rawBase.replace(/\/+$/, '');
   const token = String(env.CAPTCHA_API_KEY || '').trim();
   const timeoutRaw = Number(env.CHECKIN_SOLVER_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw >= 15000 ? timeoutRaw : 80000;
+  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw >= 15000 ? timeoutRaw : 110000;
   const pollRaw = Number(env.SOLVER_POLL_INTERVAL_MS);
   const pollMs = Number.isFinite(pollRaw) && pollRaw >= 500 ? pollRaw : 1500;
   return { apiBase, token, timeoutMs, pollMs };

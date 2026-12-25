@@ -516,7 +516,7 @@ test('小米签到中继：selfhosted 走 /v1 作业协议拿 token', async () =
       assert.equal(body.type, 'xiaomi.checkin-token');
       assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
       assert.equal(body.params.locale, 'zh_CN');
-      assert.equal(body.params.timeoutMs, 70000);
+      assert.equal(body.params.timeoutMs, 100000);
     },
   });
   const ctx = createContext({
