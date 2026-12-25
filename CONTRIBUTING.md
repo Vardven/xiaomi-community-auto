@@ -33,12 +33,24 @@
 
    在测试站验证，确认没问题再走下一步。
 
-4. 测试通过，合到 `main` 上线
+4. 测试通过，开 PR 把 `test` 合到 `main`（**必须走 PR**，禁止本地 `git merge test` 后直接 `git push origin main`）
 
-   ```bash
-   git switch main && git pull
-   git merge --no-ff test -m "merge: 并入 test 的 <功能/修复> 到 main 生产"
-   git push origin main
+   在 GitHub 上新建 Pull request：`base: main` ← `compare: test`，标题与描述按下模板写清楚本次新功能 / 修复的 bug、改动范围、验证方式、风险与回滚；审阅通过后用 **Merge commit** 合并。PR 就是这次上线的审计留痕，合并后在 PR 里补一条生产验证结果。
+
+   ```markdown
+   ## 改了什么
+   - <新功能 / 修复的 bug，一句话一条>
+
+   ## 改了哪里
+   - <文件 / 模块>
+
+   ## 怎么验证的
+   - 单测：xx/xx 通过
+   - 测试站（test.<域名>）：<实测结果>
+
+   ## 风险与回滚
+   - 风险：<影响范围>
+   - 回滚：git revert <merge commit>
    ```
 
 5. 删除开发分支（本地 + 远端）
@@ -52,6 +64,7 @@
 
 - `main`、`test` 永远不删除；不要在 `main` 上直接提交（`main` 只接收 `test` 的合并）。
 - 没在 `test` 上测过的改动不进 `main`。
+- `test` → `main` 必须走 GitHub PR 并填写变更说明（新功能 / 修复内容 + 验证 + 回滚），由 PR 留痕；不允许在本地直接 merge 后 push `main`。
 - 开发分支合进 `test`、验证通过并合进 `main` 之后立刻删除，远端不要留。
 - 本机 SSH 22 端口连不上 GitHub 时走 443：`GIT_SSH_COMMAND="ssh -o Hostname=ssh.github.com -p 443" git push origin test`。
 
