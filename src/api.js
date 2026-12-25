@@ -54,6 +54,7 @@ function sanitizeAccount(account, today) {
     taskList: taskCatalog(account),
     profile: account.profile || {},
     credError: account.credError || '',
+    lastRenew: account.lastRenew || null,
     wxBound: Boolean(account.wxBound),
     hasCredential: Boolean(account.passToken),
     todayDone: Boolean(last && last.date === today && ['success', 'already_done'].includes(last.result)),

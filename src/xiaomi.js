@@ -578,9 +578,14 @@ export async function fetchCheckinToken(ctx, account = null) {
   // （极验点选解不出来），因此交给自建服务经中国大陆出口走完整验证页并直接换回 token。
   if (isSelfHostedProvider(captchaConfig(ctx).provider)) {
     try {
+      // 同一个账号 90 秒内的重复点击（面板连点、定时+手动撞车）复用同一个求解作业，
+      // 不会再往求解端塞第二个作业去抢同一条手机出口。
+      const nowMs = typeof ctx.now === 'function' ? ctx.now() : Date.now();
+      const who = (account && account.userId) || 'anon';
       return await solveXiaomiCheckinToken(ctx, {
         k: '3dc42a135a8d45118034d1ab68213073',
         locale: 'zh_CN',
+        idempotencyKey: `checkin-token:${who}:${Math.floor(nowMs / 90000)}`,
       });
     } catch (err) {
       const wrapped = new AppError(

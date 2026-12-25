@@ -276,11 +276,18 @@ function openWindowPop(btn) {
   pop.style.top = `${top}px`;
 }
 
+function taskMark(result) {
+  if (result === 'failed') return '✗';
+  if (result === 'deferred') return '⏳';
+  return '✓';
+}
+
 function resultBadge(account) {
   if (account.credError) return '<span class="badge badge-bad">凭据不可用</span>';
   if (!account.enabled) return '<span class="badge">已停用</span>';
   if (account.todayDone) return '<span class="badge badge-ok">今日已完成</span>';
   const last = account.lastRun;
+  if (last && last.deferred) return '<span class="badge badge-warn">待续·额度用完</span>';
   if (last && last.result === 'partial') return '<span class="badge badge-warn">今日部分完成</span>';
   if (last && last.result === 'failed') return '<span class="badge badge-bad">上次失败</span>';
   return '<span class="badge">今日待执行</span>';
@@ -305,6 +312,14 @@ function credentialLine(account) {
     : `凭据有效期至 ${beijingText(account.credentialDueAt)}`;
   const title = '凭据约 24 小时有效；系统每 12 小时自动续期一次，也可点「续期」立即刷新';
   return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
+}
+
+function renewLine(account) {
+  const r = account.lastRenew;
+  if (!r || r.ok !== false) return '';
+  const when = r.at ? beijingText(r.at) : '';
+  const reason = String(r.error || '').slice(0, 80);
+  return `<div class="cred-row cred-soon renew-fail" title="${esc(r.error || '')}">自动续期失败${when ? `（${esc(when)}）` : ''}：${esc(reason)}</div>`;
 }
 
 function renderSummary() {
@@ -337,7 +352,7 @@ function renderAccounts() {
     const lastShort = shortMessage(lastFull, 64);
     const lastHtml = last
       ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(lastShort)}${lastShort !== lastFull ? ' <span class="last-more">完整日志见「执行记录」</span>' : ''}
-          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
+          ${(last.tasks || []).map((task) => `<span class="task-line">${taskMark(task.result)} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
         </div>`
       : '<div class="last-run">还没有执行过，可点「立即执行」试一次。</div>';
     return `
@@ -348,6 +363,7 @@ function renderAccounts() {
           <div class="name">${esc(account.name)}</div>
           <div class="sub"><button type="button" class="uid-copy" data-uid="${esc(account.userId || '')}" title="点击复制完整小米 ID">小米 ID ${esc(account.userIdMasked)}</button> · ${pointText}</div>
           ${credentialLine(account)}
+          ${renewLine(account)}
         </div>
         ${resultBadge(account)}
       </div>
@@ -501,7 +517,7 @@ async function loadAccounts() {
 }
 
 // ---------- 执行记录：搜索 / 筛选 / 删除 ----------
-const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号' };
+const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号', keepalive: '自动续期' };
 let logsData = [];
 let logQuery = '';
 let logFilter = 'all';
@@ -566,7 +582,7 @@ function renderLogs() {
   list.innerHTML = shown.map((log) => {
     const s = log.summary || {};
     const detail = (log.entries || []).map((entry) => {
-      const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
+      const tasks = (entry.tasks || []).map((t) => `  ${taskMark(t.result)} ${t.label}：${t.message}`).join('\n');
       return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
     }).join('\n');
     const idLine = log.id ? `\n\n记录编号：${log.id}` : '';

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { hashPassword, verifyPassword } from '../src/auth.js';
 import { handleApi } from '../src/api.js';
-import { runAccounts, keepaliveCredentials } from '../src/run.js';
+import { runAccounts, keepaliveCredentials, runAccount, isBudgetError } from '../src/run.js';
 import { accountsDueAt } from '../src/schedule.js';
 import worker from '../src/index.js';
 import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from '../src/settings.js';
@@ -493,12 +493,13 @@ function v1Solver({ token = 'relay-token', egress = '1.2.3.4:2000', fail = null,
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
-    calls.push({ url: u, init });
-    if (u === 'http://solver.example:8880/v1/jobs' && init.method === 'POST') {
+    const parsed = new URL(u);
+    calls.push({ url: u, path: parsed.pathname, query: Object.fromEntries(parsed.searchParams), init });
+    if (parsed.pathname === '/v1/jobs' && init.method === 'POST') {
       if (onJob) onJob(JSON.parse(String(init.body || '{}')), init);
       return jsonResponse({ ok: true, data: { job: { id: 'job_test1', type: 'xiaomi.checkin-token', state: 'queued' }, reused: false } });
     }
-    if (u === 'http://solver.example:8880/v1/jobs/job_test1') {
+    if (parsed.pathname === '/v1/jobs/job_test1') {
       if (fail) return jsonResponse({ ok: true, data: { job: { id: 'job_test1', state: 'failed', error: fail } } });
       return jsonResponse({ ok: true, data: { job: { id: 'job_test1', state: 'done', result: { token, egress, elapsedMs: 1234 } } } });
     }
@@ -515,7 +516,7 @@ test('小米签到中继：selfhosted 走 /v1 作业协议拿 token', async () =
       assert.equal(body.type, 'xiaomi.checkin-token');
       assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
       assert.equal(body.params.locale, 'zh_CN');
-      assert.equal(body.params.timeoutMs, 70000);
+      assert.equal(body.params.timeoutMs, 100000);
     },
   });
   const ctx = createContext({
@@ -529,6 +530,8 @@ test('小米签到中继：selfhosted 走 /v1 作业协议拿 token', async () =
   assert.equal(token, 'relay-token-1');
   assert.equal(calls.length, 2);
   assert.ok(calls[0].url.endsWith('/v1/jobs'));
+  // 第二次查询带长轮询参数，一次最多挂 25 秒，整个求解只要 2 个 subrequest
+  assert.equal(calls[1].query.wait, '25');
 });
 
 test('签到 token：selfhosted 直接走自建中继，不再直连小米 data/verify', async () => {
@@ -546,9 +549,9 @@ test('签到 token：selfhosted 直接走自建中继，不再直连小米 data/
   }, fetchImpl);
   const token = await fetchCheckinToken(ctx);
   assert.equal(token, 'relay-token-2');
-  assert.deepEqual(calls.map((c) => c.url), [
-    'http://solver.example:8880/v1/jobs',
-    'http://solver.example:8880/v1/jobs/job_test1',
+  assert.deepEqual(calls.map((c) => c.path), [
+    '/v1/jobs',
+    '/v1/jobs/job_test1',
   ]);
 });
 
@@ -822,8 +825,9 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
+    const pathname = new URL(u).pathname;
     calls.push({ url: u, init });
-    if (u === 'https://solver.example/v1/jobs' && init.method === 'POST') {
+    if (pathname === '/v1/jobs' && init.method === 'POST') {
       const body = JSON.parse(String(init.body || '{}'));
       assert.equal(body.type, 'xiaomi.checkin-token');
       assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
@@ -831,7 +835,7 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
       assert.equal(init.headers['x-auth-token'], 'solver-key');
       return jsonResponse({ ok: true, data: { job: { id: 'job_local', state: 'queued' }, reused: false } });
     }
-    if (u === 'https://solver.example/v1/jobs/job_local') {
+    if (pathname === '/v1/jobs/job_local') {
       return jsonResponse({ ok: true, data: { job: { id: 'job_local', state: 'done', result: { token: 'relay-token-local', egress: '127.0.0.1:1080' } } } });
     }
     throw new Error(`未模拟的请求：${u}`);
@@ -891,7 +895,8 @@ test('浏览器本地验证：selfhosted 下 prepare 让 Worker 走中继，solv
   assert.equal(solved.data.data.verifyUrl, undefined, 'selfhosted 下直接返回 token，不再让浏览器做 JSONP');
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'https://solver.example/v1/jobs');
-  assert.equal(calls[1].url, 'https://solver.example/v1/jobs/job_local');
+  assert.equal(calls[1].url.split('?')[0], 'https://solver.example/v1/jobs/job_local');
+  assert.equal(new URL(calls[1].url).searchParams.get('wait'), '25', '查询走长轮询');
 
   const bad = await call('/api/accounts/acc_1/checkin/solve', {
     captchaUrl: 'https://evil.example/check.html?t=7&c=a&l=b',
@@ -1466,6 +1471,34 @@ test('凭据保活：超过 12 小时未续期的账号被主动续期，失败�
   assert.equal(accounts.find((a) => a.id === 'acc_old').passTokenRefreshedAt, oldBefore, '失败不刷新续期时间');
 });
 
+test('凭据保活：续期失败写进账号 lastRenew 和 KV 日志，同样的失败不重复刷日志', async () => {
+  const kv = memKv();
+  const ctx = createContext({ MI_KV: kv }, async () => { throw new Error('network down'); });
+  const now = Date.now();
+  const ago = (h) => new Date(now - h * 3600 * 1000).toISOString();
+  await putAccounts(ctx, [
+    { id: 'acc_x', name: '续期失败', userId: '1', passToken: 'pt-x', passTokenRefreshedAt: ago(13), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+  ]);
+  const before = (await getAccounts(ctx))[0];
+  const first = await keepaliveCredentials(ctx, await getAccounts(ctx));
+  assert.equal(first.length, 1);
+  assert.equal(first[0].ok, false);
+  const accounts = await getAccounts(ctx);
+  assert.equal(accounts[0].lastRenew.ok, false, '失败要记到账号上，面板卡片才能显示原因');
+  assert.ok(accounts[0].lastRenew.error.length > 0);
+  assert.equal(accounts[0].passTokenRefreshedAt, before.passTokenRefreshedAt, '失败不改续期时间');
+  assert.equal(accounts[0].passToken, 'pt-x', '失败不覆盖原 passToken');
+  let logs = await getLogs(ctx);
+  assert.equal(logs.length, 1, '首次失败写一条日志');
+  assert.equal(logs[0].trigger, 'keepalive');
+  assert.equal(logs[0].summary.failed, 1);
+  assert.match(logs[0].entries[0].message, /自动续期失败/);
+
+  await keepaliveCredentials(ctx, await getAccounts(ctx));
+  logs = await getLogs(ctx);
+  assert.equal(logs.length, 1, '同样的失败不重复写日志');
+});
+
 test('面板结构：续期失败直接弹出扫码框重新登录（不重复添加账号）', () => {
   const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
@@ -1500,4 +1533,66 @@ test('面板结构：列表视图为表格式布局（表头 + 固定列 + 单�
   assert.match(css, /\.view-list \.last-run \.task-line,\r?\n\.view-list \.last-run \.last-more \{ display: none; \}/);
   assert.match(css, /\.view-list \.window-hint \{ display: none; \}/);
   assert.match(css, /@media \(max-width: 1440px\)/);
+});
+
+test('subrequest 预算：抓取额度用完抛 SUBREQUEST_LIMIT，KV 收尾写入仍可用', async () => {
+  const kv = memKv();
+  let calls = 0;
+  const ctx = createContext({ MI_KV: kv, SUBREQUEST_BUDGET: '12' }, async () => {
+    calls += 1;
+    return jsonResponse({});
+  });
+  assert.equal(ctx.budget.limit, 12);
+  for (let i = 0; i < 10; i += 1) await ctx.fetch('https://upstream.example/');
+  assert.equal(calls, 10);
+  await assert.rejects(async () => ctx.fetch('https://upstream.example/'), (err) => err.code === 'SUBREQUEST_LIMIT');
+  assert.equal(calls, 10, '额度用完后不应再真的发出请求');
+  await ctx.kv.put('k', 'v');
+  assert.equal(await ctx.kv.get('k'), 'v');
+});
+
+test('额度用完：runAccount 标 deferred（不是普通失败），下次 Cron 接着跑', async () => {
+  const kv = memKv();
+  const ctx = createContext({ MI_KV: kv, SUBREQUEST_BUDGET: '12' }, async () => {
+    throw new AppError('SUBREQUEST_LIMIT', '额度用完', 503);
+  });
+  const account = {
+    id: 'acc_budget', name: '预算', userId: '1', passToken: 'pt',
+    cookies: { miui_vip_ph: 'ph' }, enabled: true, tasks: {},
+  };
+  const entry = await runAccount(ctx, account, {});
+  assert.equal(entry.deferred, true);
+  assert.equal(entry.result, 'failed');
+  assert.match(entry.message, /额度用完/);
+  assert.equal(isBudgetError(new AppError('SUBREQUEST_LIMIT', 'x', 503)), true);
+  assert.equal(isBudgetError(new Error('普通错误')), false);
+});
+
+test('长轮询：求解端不支持 wait（立即返回 running）时退回退避轮询，不重复提交作业', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    calls.push({ path: parsed.pathname, wait: parsed.searchParams.get('wait'), method: init.method || 'GET' });
+    if (parsed.pathname === '/v1/jobs' && init.method === 'POST') {
+      return jsonResponse({ ok: true, data: { job: { id: 'job_lp', state: 'queued' }, reused: false } });
+    }
+    if (parsed.pathname === '/v1/jobs/job_lp') {
+      const n = calls.filter((c) => c.path === '/v1/jobs/job_lp').length;
+      if (n < 3) return jsonResponse({ ok: true, data: { job: { id: 'job_lp', state: 'running' } } });
+      return jsonResponse({ ok: true, data: { job: { id: 'job_lp', state: 'done', result: { token: 'tok-lp', egress: '127.0.0.1:10808' } } } });
+    }
+    throw new Error(`未模拟的请求：${url}`);
+  };
+  const ctx = createContext({
+    MI_KV: memKv(),
+    CAPTCHA_PROVIDER: 'selfhosted',
+    CAPTCHA_API_KEY: 'solver-token',
+    CAPTCHA_API_BASE: 'http://solver.example:8880',
+    SOLVER_POLL_INTERVAL_MS: '10',
+  }, fetchImpl);
+  const token = await solveXiaomiCheckinToken(ctx, {});
+  assert.equal(token, 'tok-lp');
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 1, '作业只提交一次');
+  assert.equal(calls.filter((c) => c.path === '/v1/jobs/job_lp').length, 3);
+  assert.equal(calls[1].wait, '25', '轮询带长轮询参数');
 });
