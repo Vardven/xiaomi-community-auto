@@ -6,7 +6,7 @@
   <title>小米社区每日任务</title>
   <meta name="description" content="多账号扫码登录，每天定时自动完成小米社区签到与浏览帖子任务">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff6900'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E米%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css?v=20261225b">
+  <link rel="stylesheet" href="/styles.css?v=20261225c">
 </head>
 <body>
   <div id="app" class="app">
@@ -70,6 +70,7 @@
         <div class="section-head">
           <h2>小米账号 <span id="accountCount" class="muted"></span></h2>
           <div class="section-actions">
+            <button id="wxHelpBtn" class="btn btn-ghost">小程序签到说明</button>
             <button id="importBtn" class="btn btn-ghost">手动导入</button>
             <button id="addBtn" class="btn btn-primary">＋ 扫码添加账号</button>
           </div>
@@ -372,28 +373,28 @@
     </div>
   </div>
 
-  <!-- 微信绑定弹窗 -->
+  <!-- 小程序签到说明（绑定只能在微信里完成，这里放统一说明 + 检测入口） -->
   <div id="wxModal" class="modal" hidden>
-    <div class="modal-card">
+    <div class="modal-card wx-card">
       <div class="modal-head">
-        <h3>绑定微信（小程序签到）</h3>
+        <h3>小程序签到怎么用</h3>
         <button class="btn btn-ghost" data-close="wxModal">关闭</button>
       </div>
       <p class="muted small">
-        小程序签到要求小米账号与微信绑定。绑定只能在微信里完成（网站无法生成小米小程序的扫码登录码），按下面做一次即可：
+        小程序签到要求小米账号与微信绑定。绑定只能在微信里完成（网站无法生成小米小程序的扫码登录码），每个账号按下面做一次即可：
       </p>
-      <ol class="muted small" style="line-height:1.9;padding-left:20px">
-        <li>打开微信，搜索「小米社区」小程序并进入</li>
-        <li>在小程序里登录/绑定这个小米账号（<span id="wxAccountName"></span>）</li>
-        <li>回到这里点「已绑定，检测并签到」</li>
+      <ol class="wx-steps">
+        <li><span class="wx-step-no">1</span><span>打开微信，搜索「小米社区」小程序并进入</span></li>
+        <li><span class="wx-step-no">2</span><span>在小程序里登录并绑定要签到的小米账号</span></li>
+        <li><span class="wx-step-no">3</span><span>回到这里，点对应账号的「检测并签到」</span></li>
       </ol>
-      <button id="wxCheckBtn" class="btn btn-primary btn-block">已绑定，检测并签到</button>
-      <p id="wxCheckResult" class="muted small" role="alert"></p>
+      <div class="wx-accounts-head"><span>账号</span><span class="muted small">在微信里绑定好之后，点右侧按钮检测</span></div>
+      <div id="wxAccounts" class="wx-accounts"></div>
     </div>
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261225b"></script>
+  <script src="/app.js?v=20261225c"></script>
   <script src="/solver.js?v=20261225a"></script>
 </body>
 </html>
