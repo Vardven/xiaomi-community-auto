@@ -36,12 +36,20 @@ async function ensureCookies(ctx, account) {
 export async function keepaliveCredentials(ctx, accounts) {
   const now = ctx.now();
   const results = [];
+  const refreshed = new Map();
   for (const account of accounts) {
     if (!account.passToken || !account.userId) continue;
     const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
     if (now - refreshedAt < CREDENTIAL_RENEW_MS) continue;
     try {
       adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      refreshed.set(account.id, {
+        passToken: account.passToken,
+        cookies: account.cookies,
+        passTokenRefreshedAt: account.passTokenRefreshedAt,
+        apiBase: account.apiBase,
+        cUserId: account.cUserId,
+      });
       results.push({ accountId: account.id, name: account.name, ok: true });
     } catch (err) {
       results.push({
@@ -52,7 +60,27 @@ export async function keepaliveCredentials(ctx, accounts) {
       });
     }
   }
-  if (results.length) await putAccounts(ctx, accounts);
+  if (refreshed.size) {
+    // 借鉴 cf-workers-wbdaily 的 persistAccountToken：续期成功后重读 KV、按 id 合并写回，
+    // 只覆盖凭据字段，避免整表写回把续期期间新增/修改的账号冲掉。
+    const latest = await getAccounts(ctx);
+    let changed = false;
+    const merged = latest.map((item) => {
+      const fresh = refreshed.get(item.id);
+      if (!fresh) return item;
+      changed = true;
+      return {
+        ...item,
+        passToken: fresh.passToken,
+        cookies: fresh.cookies,
+        passTokenRefreshedAt: fresh.passTokenRefreshedAt,
+        ...(fresh.apiBase ? { apiBase: fresh.apiBase } : {}),
+        ...(fresh.cUserId ? { cUserId: fresh.cUserId } : {}),
+        updatedAt: isoNow(now),
+      };
+    });
+    if (changed) await putAccounts(ctx, merged);
+  }
   return results;
 }
 
