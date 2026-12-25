@@ -13,7 +13,7 @@ import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from
 import { appendLog, createContext, getAccounts, getLogs, putAccounts } from '../src/store.js';
 import { AppError, beijingParts, CREDENTIAL_RENEW_MS, CREDENTIAL_TTL_MS, fail, parseTime } from '../src/util.js';
 import {
-  buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, fetchProfile, rsaPkcs1Encrypt,
+  adoptCookies, buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, fetchProfile, rsaPkcs1Encrypt,
 } from '../src/xiaomi.js';
 import {
   captchaConfig, solveGeetest, solveRecaptchaEnterprise, solveXiaomiCheckinToken,
@@ -1497,6 +1497,17 @@ test('凭据保活：续期失败写进账号 lastRenew 和 KV 日志，同样�
   await keepaliveCredentials(ctx, await getAccounts(ctx));
   logs = await getLogs(ctx);
   assert.equal(logs.length, 1, '同样的失败不重复写日志');
+});
+
+test('凭据刷新成功（扫码重登/续期）后清掉旧的自动续期失败提示', () => {
+  const account = {
+    id: 'acc_y', passToken: 'pt-old', cookies: {},
+    lastRenew: { at: new Date().toISOString(), ok: false, error: '旧错误' },
+  };
+  adoptCookies(account, { miui_vip_ph: 'ph', passToken: 'pt-new' });
+  assert.equal(account.lastRenew, null, '新凭据到手后旧失败提示必须清掉，卡片才不会一直显示续期失败');
+  assert.equal(account.passToken, 'pt-new');
+  assert.equal(account.cookies.miui_vip_ph, 'ph');
 });
 
 test('面板结构：续期失败直接弹出扫码框重新登录（不重复添加账号）', () => {

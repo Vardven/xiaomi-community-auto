@@ -147,6 +147,8 @@ async function upsertXiaomiAccount(ctx, { userId, passToken, settings }) {
   }
   account.passToken = passToken;
   delete account.credError;
+  // 重新扫码拿到的 passToken 是全新的，旧的「自动续期失败」记录不再适用
+  account.lastRenew = null;
   account.updatedAt = isoNow(ctx.now());
   // 立刻换社区 Cookie 并读一次资料，验证凭据可用；失败也保留账号（passToken 在，
   // 执行时还会再换），但把原因告诉前端。
