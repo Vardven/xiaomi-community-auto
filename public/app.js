@@ -11,6 +11,8 @@ function beijingText(iso) {
 }
 let accounts = [];
 let qrPolling = false;
+// 续期失败后重新扫码的目标账号：扫码同一个账号时按 userId 覆盖凭据，不会重复添加
+let qrRenewTarget = null;
 
 // 账号展示方式：cards（卡片）/ list（列表），记住用户选择
 const ACC_VIEW_KEY = 'midaily:acc-view';
@@ -439,7 +441,12 @@ function renderAccounts() {
         const data = await api(`/api/accounts/${id}/renew`, { method: 'POST' });
         replaceAccount(data.account);
         toast(data.message);
-      } catch (err) { toast(`续期失败：${err.message}`); }
+      } catch (err) {
+        toast(`续期失败：${err.message}`);
+        // 凭据已失效时续期救不回来：直接弹出扫码框，扫同一个账号即可覆盖凭据
+        openQrForRenew(accounts.find((item) => item.id === id) || { id, name: '' }, `续期失败：${err.message}`);
+        loadAccounts().catch(() => {});
+      }
       btn.disabled = false;
       btn.textContent = '续期';
     });
@@ -615,6 +622,20 @@ async function clearLogs() {
 }
 
 // ---------- 扫码 ----------
+// 续期失败（passToken 已失效/被踢）时直接弹出扫码框重新登录该账号
+function openQrForRenew(account, reason) {
+  qrRenewTarget = account ? { id: account.id, name: account.name } : null;
+  $('qrTitle').textContent = account ? `重新扫码登录：${account.name}` : '重新扫码登录';
+  $('qrHint').textContent = reason || '';
+  $('qrHint').hidden = !reason;
+  $('qrName').value = '';
+  $('qrTime').value = '0';
+  $('qrStatus').textContent = '正在向小米申请二维码…';
+  $('qrImage').hidden = true;
+  openModal('qrModal', { renew: true });
+  startQr();
+}
+
 async function startQr() {
   const btn = $('qrStartBtn');
   btn.disabled = true;
@@ -650,11 +671,16 @@ async function pollQr(sessionId) {
     }
     if (data.state === 'success') {
       qrPolling = false;
+      const renewTarget = qrRenewTarget;
       replaceAccount(data.account);
       closeModal('qrModal');
-      toast(data.warning
-        ? `账号已添加，但社区 Cookie 换取失败：${data.warning}`
-        : `${data.isNew ? '添加成功' : '已更新凭据'}：${data.account.name}`);
+      if (renewTarget && renewTarget.id !== data.account.id) {
+        toast(`扫码的是另一个账号「${data.account.name}」，已作为新账号保存；原账号「${renewTarget.name}」仍需重新扫码`);
+      } else if (data.warning) {
+        toast(`已更新凭据，但社区 Cookie 换取失败：${data.warning}`);
+      } else {
+        toast(`${data.isNew ? '添加成功' : '已更新凭据'}：${data.account.name}`);
+      }
       return;
     }
     if (data.state === 'expired') {
@@ -669,8 +695,19 @@ async function pollQr(sessionId) {
   }
 }
 
-function openModal(id) {
-  if (id === 'qrModal') { $('qrTime').value = '0'; syncHourGrid('qrTimeGrid', 'qrTime'); }
+function openModal(id, opts = {}) {
+  if (id === 'qrModal') {
+    const renew = Boolean(opts && opts.renew);
+    $('qrModal').querySelector('.modal-card').classList.toggle('renew-mode', renew);
+    if (!renew) {
+      // 普通「扫码添加」：恢复标题、清掉续期提示、时段回到 00–01
+      qrRenewTarget = null;
+      $('qrTitle').textContent = '扫码添加小米账号';
+      $('qrHint').hidden = true;
+      $('qrTime').value = '0';
+      syncHourGrid('qrTimeGrid', 'qrTime');
+    }
+  }
   if (id === 'importModal') { $('importTime').value = '0'; syncHourGrid('importTimeGrid', 'importTime'); }
   $(id).hidden = false;
 }
@@ -678,6 +715,10 @@ function closeModal(id) {
   $(id).hidden = true;
   if (id === 'qrModal') {
     qrPolling = false;
+    qrRenewTarget = null;
+    $('qrModal').querySelector('.modal-card').classList.remove('renew-mode');
+    $('qrTitle').textContent = '扫码添加小米账号';
+    $('qrHint').hidden = true;
     // 关闭扫码框时同步一次账号列表：服务端若在中途才完成添加，也能立刻看到
     loadAccounts().catch(() => {});
   }
