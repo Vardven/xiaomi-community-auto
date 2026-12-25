@@ -341,7 +341,7 @@ const XIAOMI_CHECKIN_K = '3dc42a135a8d45118034d1ab68213073';
  * 如果求解端还是旧版（没有 /v1/*），自动回退到旧的同步接口 POST /xiaomi/checkin-token。
  * 返回签到 token 字符串。
  */
-export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}) {
+export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs, idempotencyKey } = {}) {
   const config = captchaConfig(ctx);
   if (!isSelfHostedProvider(config.provider)) {
     throw new Error(`小米签到中继仅支持自建求解服务（当前：${config.provider}）`);
@@ -351,7 +351,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs } = {}
   }
   const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 80000));
   try {
-    return await solveXiaomiCheckinTokenViaSolver(ctx, { k, locale, timeoutMs: totalMs });
+    return await solveXiaomiCheckinTokenViaSolver(ctx, { k, locale, timeoutMs: totalMs, idempotencyKey });
   } catch (err) {
     if (err && err.solverCode === 'E_LEGACY') {
       return legacyXiaomiCheckinToken(ctx, config, { k, locale, totalMs });

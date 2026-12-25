@@ -7,6 +7,13 @@ import { adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile }
 import { enabledTasks } from './tasks.js';
 import { beijingParts, CREDENTIAL_RENEW_MS, isoNow, randomId, sleep } from './util.js';
 
+/** 本次 Worker 调用的 subrequest 额度用完：不是任务本身失败，剩下的留给下次。 */
+export function isBudgetError(err) {
+  return Boolean(err && (err.code === 'SUBREQUEST_LIMIT' || err.code === 'E_SUBREQUEST'));
+}
+
+const DEFERRED_MESSAGE = '本次调用额度用完，留到下次自动重试';
+
 async function ensureCookies(ctx, account) {
   const hasCookies = account.cookies && (account.cookies.miui_vip_ph || account.cookies.miui_vip_a_ph);
   if (!hasCookies) {
@@ -150,6 +157,16 @@ export async function runAccount(ctx, account, options = {}) {
         if (def.key === 'wxCheckin') account.wxDoneDate = today;
         doneCount += 1;
       } catch (err) {
+        if (isBudgetError(err)) {
+          // 额度用完：当前任务和后面没跑的任务都标成 deferred，不再继续烧请求
+          entry.deferred = true;
+          entry.tasks.push({ key: def.key, label: def.label, result: 'deferred', message: DEFERRED_MESSAGE });
+          const rest = enabledDefs.slice(enabledDefs.indexOf(def) + 1);
+          for (const pending of rest) {
+            entry.tasks.push({ key: pending.key, label: pending.label, result: 'deferred', message: DEFERRED_MESSAGE });
+          }
+          break;
+        }
         entry.tasks.push({
           key: def.key,
           label: def.label,
@@ -161,14 +178,20 @@ export async function runAccount(ctx, account, options = {}) {
       }
     }
 
-    const profile = await fetchProfile(ctx, account);
-    if (Object.keys(profile).length) {
-      account.profile = { ...(account.profile || {}), ...profile };
-      entry.point = profile.point ?? null;
-      entry.nickName = profile.nickName || '';
+    // 额度已经见底时不再回读成长值（省一个请求，也避免把 deferred 覆盖成 failed）
+    if (!entry.deferred && (typeof ctx.subrequestLeft !== 'function' || ctx.subrequestLeft() >= 2)) {
+      const profile = await fetchProfile(ctx, account);
+      if (Object.keys(profile).length) {
+        account.profile = { ...(account.profile || {}), ...profile };
+        entry.point = profile.point ?? null;
+        entry.nickName = profile.nickName || '';
+      }
     }
 
-    if (doneCount === enabledDefs.length) {
+    if (entry.deferred) {
+      entry.result = doneCount > 0 ? 'partial' : 'failed';
+      entry.message = `本次调用额度用完，已完成 ${doneCount}/${enabledDefs.length}，其余留到下次自动重试`;
+    } else if (doneCount === enabledDefs.length) {
       entry.result = entry.tasks.some((task) => task.result === 'done') ? 'success' : 'already_done';
       entry.message = entry.growth ? `全部完成，成长值 +${entry.growth}` : '全部任务今日已完成';
     } else if (doneCount > 0) {
@@ -180,7 +203,12 @@ export async function runAccount(ctx, account, options = {}) {
     }
   } catch (err) {
     entry.result = 'failed';
-    entry.message = String((err && err.message) || err);
+    if (isBudgetError(err)) {
+      entry.deferred = true;
+      entry.message = DEFERRED_MESSAGE;
+    } else {
+      entry.message = String((err && err.message) || err);
+    }
   }
   return finish(entry, startedAt, ctx);
 }
@@ -202,18 +230,16 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
     if (accountIds) return accountIds.includes(account.id);
     return account.enabled !== false;
   });
-  if (trigger === 'cron') {
-    const { date } = beijingParts(ctx.now());
-    for (const account of targets) {
+  const entries = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    const account = targets[i];
+    if (trigger === 'cron') {
+      const { date } = beijingParts(ctx.now());
       const prev = account.cronAttempts && account.cronAttempts.date === date
         ? account.cronAttempts
         : { date, count: 0, lastAtMs: 0 };
       account.cronAttempts = { date, count: (Number(prev.count) || 0) + 1, lastAtMs: ctx.now() };
     }
-  }
-  const entries = [];
-  for (let i = 0; i < targets.length; i += 1) {
-    const account = targets[i];
     const entry = await runAccount(ctx, account, options);
     entries.push(entry);
     account.lastRun = {
@@ -223,9 +249,12 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
       result: entry.result,
       message: entry.message,
       growth: entry.growth,
+      ...(entry.deferred ? { deferred: true } : {}),
       tasks: entry.tasks,
     };
     account.updatedAt = isoNow(ctx.now());
+    // 额度用完：后面的账号这次不跑了，下次 tick 再接着来
+    if (entry.deferred) break;
     // 多账号之间留一点间隔，避免同一秒扎堆打上游
     if (i < targets.length - 1 && options.accountGapMs !== 0) {
       await sleep(options.accountGapMs ?? (2000 + Math.floor(Math.random() * 3000)));
@@ -238,6 +267,7 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
     partial: entries.filter((e) => e.result === 'partial').length,
     failed: entries.filter((e) => e.result === 'failed').length,
     skipped: entries.filter((e) => e.result === 'skipped').length,
+    deferred: entries.filter((e) => e.deferred).length,
     growth: entries.reduce((sum, e) => sum + (e.growth || 0), 0),
   };
   const logEntry = {
