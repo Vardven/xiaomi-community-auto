@@ -1384,6 +1384,18 @@ test('面板结构：账号卡片展示凭据到期时间并高亮待续期', ()
   assert.match(run, /CREDENTIAL_RENEW_MS/, '自动续期阈值与到期提示必须共用同一常量');
 });
 
+test('面板结构：小米 ID 可点击复制完整 userId', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const css = readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  assert.match(js, /class="uid-copy" data-uid="\$\{esc\(account\.userId \|\| ''\)\}"/);
+  assert.match(js, /async function copyText\(/);
+  assert.match(js, /navigator\.clipboard\.writeText/);
+  assert.match(js, /已复制小米 ID：/);
+  assert.match(js, /event\.target\.closest\('\.uid-copy'\)/);
+  assert.match(css, /\.uid-copy:hover/);
+});
+
 test('凭据保活：超过 12 小时未续期的账号被主动续期，失败保留原 passToken', async () => {
   const kv = memKv();
   const calls = [];
