@@ -217,45 +217,6 @@ export async function handleApi(ctx, request, url) {
     return ok({ authed: false }, 200, { 'set-cookie': clearSessionCookie(ctx.cookieSecure) });
   }
 
-  // ---- 一次性账号迁移端点（迁移完立即回滚，勿长期保留）----
-  if (path === '/api/__migrate' && method === 'POST') {
-    const body = await readBody(request);
-    if (String(body.token || '') !== 'f7082bc00f08584f9ecf211ac6cf44b4a92636ffe1e269ba') {
-      throw new AppError('UNAUTHORIZED', '迁移令牌不正确', 401);
-    }
-    if (body.action === 'export') {
-      const accounts = await getAccounts(ctx);
-      return ok({ count: accounts.length, accounts });
-    }
-    if (body.action === 'import') {
-      const incoming = Array.isArray(body.accounts) ? body.accounts : [];
-      const existing = await getAccounts(ctx);
-      const byUser = new Map(existing.map((item) => [String(item.userId), item]));
-      let added = 0;
-      let updated = 0;
-      for (const raw of incoming) {
-        if (!raw || !raw.userId || !raw.passToken) continue;
-        const key = String(raw.userId);
-        if (byUser.has(key)) {
-          const cur = byUser.get(key);
-          byUser.set(key, { ...cur, ...raw, id: cur.id, createdAt: cur.createdAt || raw.createdAt });
-          updated += 1;
-        } else {
-          byUser.set(key, raw);
-          added += 1;
-        }
-      }
-      await putAccounts(ctx, [...byUser.values()]);
-      return ok({
-        added,
-        updated,
-        total: byUser.size,
-        names: [...byUser.values()].map((item) => ({ userId: item.userId, name: item.name })),
-      });
-    }
-    throw new AppError('BAD_REQUEST', 'action 只能是 export 或 import');
-  }
-
   // ---- 以下都需要登录 ----
   if (!auth) throw new AppError('CONFLICT', '面板尚未初始化，请先设置管理员密码');
   if (!(await isAuthed(request, auth, ctx.now()))) {
