@@ -12,6 +12,29 @@ function beijingText(iso) {
 let accounts = [];
 let qrPolling = false;
 
+// 账号展示方式：cards（卡片）/ list（列表），记住用户选择
+const ACC_VIEW_KEY = 'midaily:acc-view';
+let accView = 'cards';
+try {
+  const savedView = localStorage.getItem(ACC_VIEW_KEY);
+  if (savedView === 'cards' || savedView === 'list') accView = savedView;
+} catch (err) { /* 隐私模式 / 存储被禁用时忽略，用默认卡片视图 */ }
+
+function applyAccView(view) {
+  accView = view === 'list' ? 'list' : 'cards';
+  const list = $('accountList');
+  if (list) list.classList.toggle('view-list', accView === 'list');
+  document.querySelectorAll('[data-acc-view]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.accView === accView ? 'true' : 'false');
+  });
+  try { localStorage.setItem(ACC_VIEW_KEY, accView); } catch (err) { /* ignore */ }
+}
+
+document.querySelectorAll('[data-acc-view]').forEach((btn) => {
+  btn.addEventListener('click', () => applyAccView(btn.dataset.accView));
+});
+applyAccView(accView);
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     method: options.method || 'GET',
