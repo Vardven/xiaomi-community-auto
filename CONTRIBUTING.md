@@ -66,3 +66,4 @@
 2. **公版优先**：所有功能按「用户自己添加账号 / 节点 / 订阅」设计，不内置、不硬编码任何个人账号、个人服务器、个人代理；默认值只能是空或占位符。
 3. **README 必须带 Star 图**：文末固定放 Star History（`https://api.star-history.com/svg?repos=<owner>/<repo>&type=Date&v=2`）。
 4. **README 简洁、图文并茂**：大段文字收进 `<details>` 折叠；独立主题拆成单独文档（架构 → `docs/ARCHITECTURE.md`，部署 → `deploy/README.md`，手机出口 App → `android-exit/README.md`），README 只留一句说明 + 链接。
+5. **README 必须带免责声明**：固定包含「仅供个人学习 / 技术研究、禁止商用、与官方无关、可能违反平台规则且风险自担、遵守所在地法律法规、不同意请勿使用」这几层意思，措辞按项目调整；不要引用具体法条，也不要写任何规避监管的表述。
