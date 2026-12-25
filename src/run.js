@@ -44,27 +44,38 @@ export async function keepaliveCredentials(ctx, accounts) {
   const now = ctx.now();
   const results = [];
   const refreshed = new Map();
+  const events = [];
   for (const account of accounts) {
     if (!account.passToken || !account.userId) continue;
     const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
     if (now - refreshedAt < CREDENTIAL_RENEW_MS) continue;
+    const prevRenew = account.lastRenew || null;
     try {
       adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      account.lastRenew = { at: isoNow(now), ok: true, error: '' };
       refreshed.set(account.id, {
         passToken: account.passToken,
         cookies: account.cookies,
         passTokenRefreshedAt: account.passTokenRefreshedAt,
         apiBase: account.apiBase,
         cUserId: account.cUserId,
+        lastRenew: account.lastRenew,
       });
       results.push({ accountId: account.id, name: account.name, ok: true });
+      events.push({ accountId: account.id, name: account.name, ok: true });
     } catch (err) {
+      const error = String((err && err.message) || err).slice(0, 240);
       results.push({
         accountId: account.id,
         name: account.name,
         ok: false,
-        error: String((err && err.message) || err).slice(0, 240),
+        error,
       });
+      // 同样的失败每 5 分钟重试一次，但不重复写 KV / 日志，避免刷屏
+      if (prevRenew && prevRenew.ok === false && prevRenew.error === error) continue;
+      account.lastRenew = { at: isoNow(now), ok: false, error };
+      refreshed.set(account.id, { lastRenew: account.lastRenew });
+      events.push({ accountId: account.id, name: account.name, ok: false, error });
     }
   }
   if (refreshed.size) {
@@ -78,15 +89,31 @@ export async function keepaliveCredentials(ctx, accounts) {
       changed = true;
       return {
         ...item,
-        passToken: fresh.passToken,
-        cookies: fresh.cookies,
-        passTokenRefreshedAt: fresh.passTokenRefreshedAt,
+        ...fresh,
         ...(fresh.apiBase ? { apiBase: fresh.apiBase } : {}),
         ...(fresh.cUserId ? { cUserId: fresh.cUserId } : {}),
         updatedAt: isoNow(now),
       };
     });
     if (changed) await putAccounts(ctx, merged);
+  }
+  if (events.length) {
+    // 自动续期的结果写进 KV 日志，面板「执行记录」能看到成功/失败原因
+    const okCount = events.filter((e) => e.ok).length;
+    await appendLog(ctx, {
+      id: randomId('renew'),
+      at: isoNow(now),
+      beijing: beijingParts(now).text,
+      trigger: 'keepalive',
+      summary: { total: events.length, success: okCount, partial: 0, failed: events.length - okCount, skipped: 0, growth: 0 },
+      entries: events.map((e) => ({
+        accountId: e.accountId,
+        name: e.name,
+        result: e.ok ? 'success' : 'failed',
+        message: e.ok ? '凭据自动续期成功，有效期顺延 24 小时' : `凭据自动续期失败：${e.error}`,
+        tasks: [],
+      })),
+    });
   }
   return results;
 }
