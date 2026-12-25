@@ -237,15 +237,16 @@ function resultBadge(account) {
   return '<span class="badge">今日待执行</span>';
 }
 
-// 凭据到期：以最近一次滚动续期时间 + 7 天估算，与后端自动续期阈值一致
+// 凭据到期：实测换到后约 24 小时失效，系统每 12 小时自动滚动续期一次
 function credentialState(account) {
   const due = Date.parse(account.credentialDueAt || '');
   if (!Number.isFinite(due)) return { key: 'unknown', needRenew: false, tail: '点「续期」可刷新并重新计时' };
   const diff = due - Date.now();
-  if (diff <= 0) return { key: 'expired', needRenew: true, tail: '已到期，建议续期' };
-  const days = Math.floor(diff / 86400000);
-  if (days < 1) return { key: 'soon', needRenew: true, tail: `剩余约 ${Math.max(1, Math.ceil(diff / 3600000))} 小时` };
-  return { key: days <= 2 ? 'soon' : 'ok', needRenew: days <= 2, tail: `剩余 ${days} 天` };
+  if (diff <= 0) return { key: 'expired', needRenew: true, tail: '已过期，点「续期」或重新扫码' };
+  const hours = Math.ceil(diff / 3600000);
+  if (hours <= 2) return { key: 'soon', needRenew: true, tail: `剩余约 ${hours} 小时，点「续期」立即刷新` };
+  if (hours <= 8) return { key: 'soon', needRenew: false, tail: `剩余约 ${hours} 小时` };
+  return { key: 'ok', needRenew: false, tail: `剩余约 ${hours} 小时` };
 }
 
 function credentialLine(account) {
@@ -253,7 +254,7 @@ function credentialLine(account) {
   const when = state.key === 'unknown'
     ? '凭据到期时间：未知'
     : `凭据有效期至 ${beijingText(account.credentialDueAt)}`;
-  const title = '按 7 天滚动续期估算；到期后定时任务会自动续期，也可点「续期」立即刷新';
+  const title = '凭据约 24 小时有效；系统每 12 小时自动续期一次，也可点「续期」立即刷新';
   return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
 }
 

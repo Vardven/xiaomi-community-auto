@@ -13,7 +13,7 @@ async function ensureCookies(ctx, account) {
     adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
     return true;
   }
-  // passToken 靠滚动续期保活：超过 7 天没换过就主动换一次，失败不影响本次任务
+  // passToken 靠滚动续期保活：实测约 24 小时失效，超过 12 小时没换过就主动换一次，失败不影响本次任务
   const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
   if (ctx.now() - refreshedAt > CREDENTIAL_RENEW_MS) {
     try {
@@ -25,6 +25,34 @@ async function ensureCookies(ctx, account) {
     }
   }
   return false;
+}
+
+/**
+ * 凭据保活：passToken / 社区 Cookie 约 24 小时失效，Cron 每 5 分钟检查一次，
+ * 超过 CREDENTIAL_RENEW_MS（12 小时）没续期的启用账号主动换一次新凭据（只换凭据，不跑任务）。
+ * 返回本次尝试续期的账号结果；没有需要续期的账号时返回空数组。
+ */
+export async function keepaliveCredentials(ctx, accounts) {
+  const now = ctx.now();
+  const results = [];
+  for (const account of accounts) {
+    if (account.enabled === false || !account.passToken || !account.userId) continue;
+    const refreshedAt = Date.parse(account.passTokenRefreshedAt || '') || 0;
+    if (now - refreshedAt < CREDENTIAL_RENEW_MS) continue;
+    try {
+      adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      results.push({ accountId: account.id, name: account.name, ok: true });
+    } catch (err) {
+      results.push({
+        accountId: account.id,
+        name: account.name,
+        ok: false,
+        error: String((err && err.message) || err).slice(0, 240),
+      });
+    }
+  }
+  if (results.length) await putAccounts(ctx, accounts);
+  return results;
 }
 
 /** 跑单个账号的已启用任务，返回明细 entry（不写 KV，写回由调用方统一做）。 */

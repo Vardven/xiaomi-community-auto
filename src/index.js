@@ -1,7 +1,7 @@
 // Worker 入口：/api/* 走业务， 其余走静态面板；Cron 每 5 分钟轮询到点账号。
 
 import { handleApi } from './api.js';
-import { runAccounts } from './run.js';
+import { runAccounts, keepaliveCredentials } from './run.js';
 import { accountsDueAt } from './schedule.js';
 import { readSettings } from './settings.js';
 import { createContext, getAccounts } from './store.js';
@@ -63,6 +63,9 @@ export default {
         totalAccounts: accounts.length,
         dueAccounts: due.length,
       });
+      // 凭据保活：passToken / Cookie 约 24 小时失效，每 12 小时滚动续期一次（只换凭据，不跑任务）
+      const keepalive = await keepaliveCredentials(ctx, accounts);
+      if (keepalive.length) logEvent('info', 'cron_keepalive', { ts: isoNow(nowMs), results: keepalive });
       if (!due.length) return;
       const log = await runAccounts(ctx, { trigger: 'cron', accountIds: due.map((a) => a.id) });
       logEvent('info', 'cron_run_finished', {

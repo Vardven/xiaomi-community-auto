@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 import { hashPassword, verifyPassword } from '../src/auth.js';
 import { handleApi } from '../src/api.js';
-import { runAccounts } from '../src/run.js';
+import { runAccounts, keepaliveCredentials } from '../src/run.js';
 import { accountsDueAt } from '../src/schedule.js';
 import worker from '../src/index.js';
 import { describeSettings, normalizeSettings, readSettings, settingsToEnv } from '../src/settings.js';
 import { appendLog, createContext, getAccounts, getLogs, putAccounts } from '../src/store.js';
-import { AppError, beijingParts, CREDENTIAL_RENEW_MS, fail, parseTime } from '../src/util.js';
+import { AppError, beijingParts, CREDENTIAL_RENEW_MS, CREDENTIAL_TTL_MS, fail, parseTime } from '../src/util.js';
 import {
   buildVerifyPayload, exchangeCommunityCookies, fetchCheckinToken, fetchDailyTasks, rsaPkcs1Encrypt,
 } from '../src/xiaomi.js';
@@ -1291,7 +1291,7 @@ test('面板结构：执行记录具备搜索、筛选与删除控件', () => {
 });
 
 // ---------- 账号凭据到期时间 ----------
-test('账号接口下发凭据到期时间（上次续期 + 7 天），且不泄露凭据', async () => {
+test('账号接口下发凭据到期时间（上次续期 + 24 小时），且不泄露凭据', async () => {
   const kv = memKv();
   const env = { MI_KV: kv, SETUP_TOKEN: 'setup-secret', PBKDF2_ITERATIONS: '1000' };
   const call = async (method, p, body, cookie) => {
@@ -1328,12 +1328,13 @@ test('账号接口下发凭据到期时间（上次续期 + 7 天），且不泄
   assert.equal(res.data.ok, true);
   const [a, b] = res.data.data.accounts;
   assert.equal(a.credentialRefreshedAt, refreshed);
-  assert.equal(a.credentialDueAt, '2026-12-27T10:00:00.000Z');
-  assert.equal(Date.parse(a.credentialDueAt) - Date.parse(a.credentialRefreshedAt), CREDENTIAL_RENEW_MS);
+  assert.equal(a.credentialDueAt, '2026-12-21T10:00:00.000Z');
+  assert.equal(Date.parse(a.credentialDueAt) - Date.parse(a.credentialRefreshedAt), CREDENTIAL_TTL_MS);
   assert.equal(b.credentialRefreshedAt, '');
   assert.equal(b.credentialDueAt, '', '旧账号无续期时间应返回空值');
   assert.ok(!JSON.stringify(res.data).includes('pt-secret'), '不得下发 passToken 明文');
-  assert.equal(CREDENTIAL_RENEW_MS, 7 * 24 * 3600 * 1000);
+  assert.equal(CREDENTIAL_TTL_MS, 24 * 3600 * 1000);
+  assert.equal(CREDENTIAL_RENEW_MS, 12 * 3600 * 1000);
 });
 
 test('续期失败：被踢回登录页时不得覆盖原 passToken', async () => {
@@ -1372,7 +1373,8 @@ test('面板结构：账号卡片展示凭据到期时间并高亮待续期', ()
   assert.match(js, /function credentialLine\(/);
   assert.match(js, /凭据有效期至/);
   assert.match(js, /凭据到期时间：未知/);
-  assert.match(js, /已到期，建议续期/);
+  assert.match(js, /已过期，点「续期」或重新扫码/);
+  assert.match(js, /每 12 小时自动续期/);
   assert.match(js, /\$\{credentialLine\(account\)\}/);
   assert.match(js, /need-renew/);
   assert.match(js, /个凭据待续期/);
@@ -1380,4 +1382,30 @@ test('面板结构：账号卡片展示凭据到期时间并高亮待续期', ()
   assert.match(css, /\.cred-soon/);
   assert.match(css, /\.renew-btn\.need-renew/);
   assert.match(run, /CREDENTIAL_RENEW_MS/, '自动续期阈值与到期提示必须共用同一常量');
+});
+
+test('凭据保活：超过 12 小时未续期的启用账号被主动续期，失败保留原 passToken', async () => {
+  const kv = memKv();
+  const calls = [];
+  const ctx = createContext({ MI_KV: kv }, async (url) => {
+    calls.push(String(url));
+    throw new Error('network down');
+  });
+  const now = Date.now();
+  const ago = (h) => new Date(now - h * 3600 * 1000).toISOString();
+  await putAccounts(ctx, [
+    { id: 'acc_old', name: '旧凭据', userId: '1', passToken: 'pt-old', passTokenRefreshedAt: ago(13), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+    { id: 'acc_new', name: '新凭据', userId: '2', passToken: 'pt-new', passTokenRefreshedAt: ago(1), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+    { id: 'acc_off', name: '已停用', userId: '3', passToken: 'pt-off', passTokenRefreshedAt: '', enabled: false, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+  ]);
+  const before = await getAccounts(ctx);
+  const oldBefore = before.find((a) => a.id === 'acc_old').passTokenRefreshedAt;
+  const results = await keepaliveCredentials(ctx, before);
+  assert.equal(results.length, 1, '只续期启用且超过 12 小时的账号');
+  assert.equal(results[0].accountId, 'acc_old');
+  assert.equal(results[0].ok, false);
+  assert.ok(calls.length > 0 && calls.every((u) => u.includes('miui.com') || u.includes('xiaomi.com')), '只应访问小米登录/SSO 接口');
+  const accounts = await getAccounts(ctx);
+  assert.equal(accounts.find((a) => a.id === 'acc_old').passToken, 'pt-old', '续期失败不得覆盖原 passToken');
+  assert.equal(accounts.find((a) => a.id === 'acc_old').passTokenRefreshedAt, oldBefore, '失败不刷新续期时间');
 });

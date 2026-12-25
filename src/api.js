@@ -24,7 +24,7 @@ import { normalizeTaskFlags, taskCatalog } from './tasks.js';
 import {
   deleteSettings, describeSettings, normalizeSettings, readSettings, writeSettings,
 } from './settings.js';
-import { AppError, beijingParts, CREDENTIAL_RENEW_MS, fail, isoNow, maskMiddle, ok, parseTime, randomId, randomString, timeText } from './util.js';
+import { AppError, beijingParts, CREDENTIAL_TTL_MS, fail, isoNow, maskMiddle, ok, parseTime, randomId, randomString, timeText } from './util.js';
 
 async function readBody(request) {
   try {
@@ -41,7 +41,7 @@ function sanitizeAccount(account, today) {
   return {
     // 只下发到期时间，不下发 passToken / Cookie 本身
     credentialRefreshedAt: account.passTokenRefreshedAt || '',
-    credentialDueAt: refreshedMs ? new Date(refreshedMs + CREDENTIAL_RENEW_MS).toISOString() : '',
+    credentialDueAt: refreshedMs ? new Date(refreshedMs + CREDENTIAL_TTL_MS).toISOString() : '',
     id: account.id,
     name: account.name,
     userId: account.userId,
