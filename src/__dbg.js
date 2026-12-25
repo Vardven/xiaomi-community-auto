@@ -2,6 +2,7 @@
 import { getAccounts, putAccounts } from './store.js';
 import { cookieHeader, parseSetCookies } from './util.js';
 import { doWxCheckin } from './xiaomi.js';
+import { keepaliveCredentials } from './run.js';
 
 const WX_UA = 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XWEB/1300259 MMWEBSDK/20241103 MicroMessenger/8.0.55.2780 MiniProgramEnv/android';
 const COMMUNITY_UA = 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XiaoMi/MiuiBrowser/4.3 vipaccount/dev.260301';
@@ -40,6 +41,15 @@ async function trace(ctx, label, url, headers) {
 export async function debugWx(ctx, opts = {}) {
   const accounts = await getAccounts(ctx);
   const out = [];
+  if (opts && opts.keepalive) {
+    const orig = new Map(accounts.map((a) => [a.id, a.passTokenRefreshedAt || '']));
+    const forced = accounts.map((a) => ({ ...a, passTokenRefreshedAt: '' }));
+    const keep = await keepaliveCredentials(ctx, forced);
+    const failed = new Set(keep.filter((r) => !r.ok).map((r) => r.accountId));
+    for (const a of forced) if (failed.has(a.id)) a.passTokenRefreshedAt = orig.get(a.id) || '';
+    if (failed.size) await putAccounts(ctx, forced);
+    out.push({ keepalive: keep });
+  }
   for (const account of accounts) {
     const rec = {
       name: account.name,
