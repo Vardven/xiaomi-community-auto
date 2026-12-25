@@ -14,7 +14,6 @@ import {
   adoptCookies, buildCheckinVerifyRequest, doWxCheckin, exchangeCommunityCookies, fetchDailyTasks, fetchProfile,
   fetchQrImage, pollQrLogin, solveCheckinCaptcha, startQrLogin,
 } from './xiaomi.js';
-import { debugWx } from './__dbg.js';
 import { captchaConfig, isSelfHostedProvider, solveXiaomiCheckinToken } from './captcha.js';
 import {
   solverAdminRequest, solverCancelJob, solverEgress, solverListJobs, solverOverview, solverProbe,
@@ -216,11 +215,6 @@ export async function handleApi(ctx, request, url) {
 
   if (path === '/api/logout' && method === 'POST') {
     return ok({ authed: false }, 200, { 'set-cookie': clearSessionCookie(ctx.cookieSecure) });
-  }
-
-  // ---- 临时调试端点（排查小程序签到，用完即删）----
-  if (path === '/api/__dbg/wx' && method === 'POST' && request.headers.get('x-dbg-token') === 'wxdbg-7c41e9a2d1f04b6e') {
-    return ok(await debugWx(ctx, await readBody(request)));
   }
 
   // ---- 以下都需要登录 ----
