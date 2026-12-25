@@ -162,7 +162,15 @@ function credentialLine(account) {
   return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
 }
 
+function renderSummary() {
+  $('navAccountCount').textContent = String(accounts.length);
+  const renewCount = accounts.filter((a) => credentialState(a).needRenew).length;
+  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`
+    + (renewCount ? ` · ${renewCount} 个凭据待续期` : '');
+}
+
 function renderAccounts() {
+  renderSummary();
   $('accountCount').textContent = accounts.length ? `（${accounts.length} 个）` : '';
   $('emptyState').hidden = accounts.length > 0;
   $('accountList').innerHTML = accounts.map((account) => {
@@ -326,9 +334,6 @@ async function loadAccounts() {
   const captchaBanner = $('captchaBanner');
   if (captchaBanner) captchaBanner.hidden = data.captchaConfigured;
   $('navAccountCount').textContent = String(accounts.length);
-  const renewCount = accounts.filter((a) => credentialState(a).needRenew).length;
-  $('overviewSummary').textContent = `共 ${accounts.length} 个账号 · 今日已完成 ${accounts.filter((a) => a.todayDone).length} 个`
-    + (renewCount ? ` · ${renewCount} 个凭据待续期` : '');
   renderAccounts();
 }
 
