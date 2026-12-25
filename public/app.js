@@ -26,6 +26,8 @@ function applyAccView(view) {
   accView = view === 'list' ? 'list' : 'cards';
   const list = $('accountList');
   if (list) list.classList.toggle('view-list', accView === 'list');
+  const head = $('accountListHead');
+  if (head) head.hidden = accView !== 'list' || accounts.length === 0;
   document.querySelectorAll('[data-acc-view]').forEach((btn) => {
     btn.setAttribute('aria-pressed', btn.dataset.accView === accView ? 'true' : 'false');
   });
@@ -316,6 +318,8 @@ function renderAccounts() {
   renderSummary();
   $('accountCount').textContent = accounts.length ? `（${accounts.length} 个）` : '';
   $('emptyState').hidden = accounts.length > 0;
+  const listHead = $('accountListHead');
+  if (listHead) listHead.hidden = accView !== 'list' || accounts.length === 0;
   $('accountList').innerHTML = accounts.map((account) => {
     const profile = account.profile || {};
     const cred = credentialState(account);

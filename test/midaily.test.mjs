@@ -1483,3 +1483,21 @@ test('面板结构：续期失败直接弹出扫码框重新登录（不重复�
   assert.match(css, /\.modal-card\.renew-mode \.qr-extra \{ display: none; \}/);
   assert.match(css, /\.qr-hint \{/);
 });
+
+test('面板结构：列表视图为表格式布局（表头 + 固定列 + 单行执行摘要）', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const html = readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const css = readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  assert.match(html, /id="accountListHead" class="list-head"/);
+  assert.match(html, /class="lh-account">账号</);
+  assert.match(html, /class="lh-tasks">每日任务</);
+  assert.match(js, /accountListHead/);
+  assert.match(js, /head\.hidden = accView !== 'list' \|\| accounts\.length === 0/);
+  assert.match(js, /listHead\.hidden = accView !== 'list' \|\| accounts\.length === 0/);
+  assert.match(css, /\.view-list \.account-head,\r?\n\.view-list \.account-controls,\r?\n\.view-list \.control-row \{ display: contents; \}/);
+  assert.match(css, /"avatar title badge  window tasks actions"/);
+  assert.match(css, /\.view-list \.last-run \.task-line,\r?\n\.view-list \.last-run \.last-more \{ display: none; \}/);
+  assert.match(css, /\.view-list \.window-hint \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 1440px\)/);
+});
