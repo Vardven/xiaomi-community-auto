@@ -314,6 +314,14 @@ function credentialLine(account) {
   return `<div class="cred-row cred-${state.key}" title="${title}">${esc(when)} · ${esc(state.tail)}</div>`;
 }
 
+function renewLine(account) {
+  const r = account.lastRenew;
+  if (!r || r.ok !== false) return '';
+  const when = r.at ? beijingText(r.at) : '';
+  const reason = String(r.error || '').slice(0, 80);
+  return `<div class="cred-row cred-soon renew-fail" title="${esc(r.error || '')}">自动续期失败${when ? `（${esc(when)}）` : ''}：${esc(reason)}</div>`;
+}
+
 function renderSummary() {
   $('navAccountCount').textContent = String(accounts.length);
   const renewCount = accounts.filter((a) => credentialState(a).needRenew).length;
@@ -355,6 +363,7 @@ function renderAccounts() {
           <div class="name">${esc(account.name)}</div>
           <div class="sub"><button type="button" class="uid-copy" data-uid="${esc(account.userId || '')}" title="点击复制完整小米 ID">小米 ID ${esc(account.userIdMasked)}</button> · ${pointText}</div>
           ${credentialLine(account)}
+          ${renewLine(account)}
         </div>
         ${resultBadge(account)}
       </div>
@@ -508,7 +517,7 @@ async function loadAccounts() {
 }
 
 // ---------- 执行记录：搜索 / 筛选 / 删除 ----------
-const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号' };
+const TRIGGER_TEXT = { cron: '定时', manual: '手动全部', single: '手动单账号', keepalive: '自动续期' };
 let logsData = [];
 let logQuery = '';
 let logFilter = 'all';

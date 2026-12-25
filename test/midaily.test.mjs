@@ -1471,6 +1471,34 @@ test('凭据保活：超过 12 小时未续期的账号被主动续期，失败�
   assert.equal(accounts.find((a) => a.id === 'acc_old').passTokenRefreshedAt, oldBefore, '失败不刷新续期时间');
 });
 
+test('凭据保活：续期失败写进账号 lastRenew 和 KV 日志，同样的失败不重复刷日志', async () => {
+  const kv = memKv();
+  const ctx = createContext({ MI_KV: kv }, async () => { throw new Error('network down'); });
+  const now = Date.now();
+  const ago = (h) => new Date(now - h * 3600 * 1000).toISOString();
+  await putAccounts(ctx, [
+    { id: 'acc_x', name: '续期失败', userId: '1', passToken: 'pt-x', passTokenRefreshedAt: ago(13), enabled: true, tasks: {}, cookies: { miui_vip_ph: 'ph' } },
+  ]);
+  const before = (await getAccounts(ctx))[0];
+  const first = await keepaliveCredentials(ctx, await getAccounts(ctx));
+  assert.equal(first.length, 1);
+  assert.equal(first[0].ok, false);
+  const accounts = await getAccounts(ctx);
+  assert.equal(accounts[0].lastRenew.ok, false, '失败要记到账号上，面板卡片才能显示原因');
+  assert.ok(accounts[0].lastRenew.error.length > 0);
+  assert.equal(accounts[0].passTokenRefreshedAt, before.passTokenRefreshedAt, '失败不改续期时间');
+  assert.equal(accounts[0].passToken, 'pt-x', '失败不覆盖原 passToken');
+  let logs = await getLogs(ctx);
+  assert.equal(logs.length, 1, '首次失败写一条日志');
+  assert.equal(logs[0].trigger, 'keepalive');
+  assert.equal(logs[0].summary.failed, 1);
+  assert.match(logs[0].entries[0].message, /自动续期失败/);
+
+  await keepaliveCredentials(ctx, await getAccounts(ctx));
+  logs = await getLogs(ctx);
+  assert.equal(logs.length, 1, '同样的失败不重复写日志');
+});
+
 test('面板结构：续期失败直接弹出扫码框重新登录（不重复添加账号）', () => {
   const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
   const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
