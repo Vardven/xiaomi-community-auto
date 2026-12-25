@@ -10,7 +10,6 @@ function beijingText(iso) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 let accounts = [];
-let wxTargetId = null;
 let qrPolling = false;
 
 async function api(path, options = {}) {
@@ -316,7 +315,6 @@ function renderAccounts() {
         </div>
         <div class="account-actions">
           <button class="btn renew-btn${cred.needRenew ? ' need-renew' : ''}"${cred.needRenew ? ' title="凭据即将到期，建议点此续期"' : ''}>续期</button>
-          <button class="btn wx-btn">绑定微信</button>
           <button class="btn refresh-btn">刷新状态</button>
           <button class="btn run-btn">立即执行</button>
           <button class="btn btn-danger delete-btn">删除</button>
@@ -387,14 +385,6 @@ function renderAccounts() {
       } catch (err) { toast(`续期失败：${err.message}`); }
       btn.disabled = false;
       btn.textContent = '续期';
-    });
-
-    card.querySelector('.wx-btn').addEventListener('click', () => {
-      wxTargetId = id;
-      const acc = accounts.find((a) => a.id === id) || {};
-      $('wxAccountName').textContent = acc.name || acc.userIdMasked || '';
-      $('wxCheckResult').textContent = '';
-      openModal('wxModal');
     });
 
     card.querySelector('.refresh-btn').addEventListener('click', async (event) => {
@@ -893,18 +883,46 @@ init().catch((err) => {
   $('authError').textContent = err.message;
 });
 
-$('wxCheckBtn').addEventListener('click', async (event) => {
-  if (!wxTargetId) return;
-  const btn = event.currentTarget;
+// 小程序签到说明：账号卡片上不再放「绑定微信」按钮（网站不能代绑），说明统一收在「小程序签到说明」里
+function renderWxAccounts() {
+  const box = $('wxAccounts');
+  if (!accounts.length) {
+    box.innerHTML = '<p class="wx-empty">还没有账号。先添加一个小米账号，再来这里检测。</p>';
+    return;
+  }
+  box.innerHTML = accounts.map((account) => `
+    <div class="wx-row" data-id="${account.id}">
+      <div class="wx-row-main">
+        <span class="wx-row-name">${esc(account.name || '未命名账号')}</span>
+        <span class="wx-row-id">小米 ID ${esc(account.userIdMasked || '—')}</span>
+      </div>
+      <button class="btn btn-sm wx-check-btn" type="button">检测并签到</button>
+      <p class="wx-row-result">在微信里绑定好之后，点右侧按钮检测</p>
+    </div>`).join('');
+}
+
+$('wxHelpBtn').addEventListener('click', () => {
+  renderWxAccounts();
+  openModal('wxModal');
+});
+
+$('wxAccounts').addEventListener('click', async (event) => {
+  const btn = event.target.closest('.wx-check-btn');
+  if (!btn) return;
+  const row = btn.closest('.wx-row');
+  const result = row.querySelector('.wx-row-result');
   btn.disabled = true;
-  $('wxCheckResult').textContent = '检测中…';
+  result.className = 'wx-row-result';
+  result.textContent = '检测中…';
   try {
-    const data = await api(`/api/accounts/${wxTargetId}/wxcheck`, { method: 'POST' });
+    const data = await api(`/api/accounts/${row.dataset.id}/wxcheck`, { method: 'POST' });
     replaceAccount(data.account);
-    $('wxCheckResult').textContent = `绑定可用，小程序签到结果：${data.message}${data.growth ? `（成长值 +${data.growth}）` : ''}`;
+    result.className = 'wx-row-result is-ok';
+    result.textContent = `绑定可用，小程序签到结果：${data.message}${data.growth ? `（成长值 +${data.growth}）` : ''}`;
     toast('微信绑定可用');
   } catch (err) {
-    $('wxCheckResult').textContent = err.message;
+    result.className = 'wx-row-result is-bad';
+    result.textContent = err.message;
   }
   btn.disabled = false;
 });
