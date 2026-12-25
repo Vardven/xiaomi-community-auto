@@ -1465,3 +1465,21 @@ test('凭据保活：超过 12 小时未续期的账号被主动续期，失败�
   assert.equal(accounts.find((a) => a.id === 'acc_old').passToken, 'pt-old', '续期失败不得覆盖原 passToken');
   assert.equal(accounts.find((a) => a.id === 'acc_old').passTokenRefreshedAt, oldBefore, '失败不刷新续期时间');
 });
+
+test('面板结构：续期失败直接弹出扫码框重新登录（不重复添加账号）', () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const js = readFileSync(path.join(root, 'public/app.js'), 'utf8');
+  const html = readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const css = readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  assert.match(js, /function openQrForRenew\(account, reason\)/);
+  assert.match(js, /openModal\('qrModal', \{ renew: true \}\)/);
+  assert.match(js, /续期失败：\$\{err\.message\}/);
+  assert.match(js, /openQrForRenew\(accounts\.find\(\(item\) => item\.id === id\)/);
+  assert.match(js, /renewTarget\.id !== data\.account\.id/);
+  assert.match(js, /qrRenewTarget = null/);
+  assert.match(html, /id="qrTitle">扫码添加小米账号/);
+  assert.match(html, /id="qrHint"/);
+  assert.match(html, /class="qr-extra"/);
+  assert.match(css, /\.modal-card\.renew-mode \.qr-extra \{ display: none; \}/);
+  assert.match(css, /\.qr-hint \{/);
+});
