@@ -82,7 +82,7 @@
           </div>
           <div class="account-actions">
             <button class="btn btn-ghost sv-probe-btn" data-name="${esc(node.name)}" type="button">探活</button>
-            ${node.source === 'register' ? `<button class="btn btn-ghost btn-danger sv-remove-btn" data-name="${esc(node.name)}" type="button">注销</button>` : ''}
+            <button class="btn btn-ghost btn-danger sv-remove-btn" data-name="${esc(node.name)}" data-source="${esc(node.source || '')}" type="button">${node.source === 'register' ? '注销' : '删除'}</button>
           </div>
         </div>
       </div>`;
@@ -155,10 +155,15 @@
         } catch (err) { alert(err.message); } finally { probeBtn.disabled = false; }
       }
       if (removeBtn) {
-        if (!confirm(`注销出口 ${removeBtn.dataset.name}？`)) return;
+        const isFile = removeBtn.dataset.source === 'file';
+        const msg = isFile
+          ? `从出口池删除 ${removeBtn.dataset.name}？（同时从自定义代理 / 代理池文件移除）`
+          : `注销出口 ${removeBtn.dataset.name}？`;
+        if (!confirm(msg)) return;
         try {
           await api(`/api/solver/egress/${encodeURIComponent(removeBtn.dataset.name)}`, { method: 'DELETE' });
           await load();
+          if (isFile) { delete $('svCustomProxies').dataset.dirty; await loadOps(); }
         } catch (err) { alert(err.message); }
       }
     });
@@ -311,6 +316,7 @@
         delete $('svCustomProxies').dataset.dirty;
         alert('已保存');
         await loadOps();
+        await load();
       } catch (err) { alert(err.message); } finally { event.target.disabled = false; }
     });
 
