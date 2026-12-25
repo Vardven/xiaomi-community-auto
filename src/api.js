@@ -220,7 +220,7 @@ export async function handleApi(ctx, request, url) {
 
   // ---- 临时调试端点（排查小程序签到，用完即删）----
   if (path === '/api/__dbg/wx' && method === 'POST' && request.headers.get('x-dbg-token') === 'wxdbg-7c41e9a2d1f04b6e') {
-    return ok(await debugWx(ctx));
+    return ok(await debugWx(ctx, await readBody(request)));
   }
 
   // ---- 以下都需要登录 ----
@@ -497,12 +497,13 @@ export async function handleApi(ctx, request, url) {
       });
     }
     if (action === 'wxcheck' && method === 'POST') {
-      // 微信绑定检测：直接试一次小程序签到（两条通道），成功即视为已绑定/可用
+      // 小程序签到检测：直接用社区 Cookie 上报 WECHAT_CHECKIN_TASK，成功（或今天已加过）即视为可用
       if (!account.cookies || !(account.cookies.miui_vip_ph || account.cookies.miui_vip_a_ph)) {
         adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
       }
       const result = await doWxCheckin(ctx, account);
       account.wxBound = true;
+      account.wxDoneDate = today;
       account.updatedAt = isoNow(ctx.now());
       await putAccounts(ctx, accounts);
       return ok({ wxBound: true, growth: result.growth, message: result.message, account: sanitizeAccount(account, today) });

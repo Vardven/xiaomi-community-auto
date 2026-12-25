@@ -1,6 +1,7 @@
 // 临时调试模块：排查「小程序签到 / 检测并签到」为什么失败（用完即删）
-import { getAccounts } from './store.js';
+import { getAccounts, putAccounts } from './store.js';
 import { cookieHeader, parseSetCookies } from './util.js';
+import { doWxCheckin } from './xiaomi.js';
 
 const WX_UA = 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XWEB/1300259 MMWEBSDK/20241103 MicroMessenger/8.0.55.2780 MiniProgramEnv/android';
 const COMMUNITY_UA = 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XiaoMi/MiuiBrowser/4.3 vipaccount/dev.260301';
@@ -36,7 +37,7 @@ async function trace(ctx, label, url, headers) {
   return { label, steps, cookieKeys: Object.keys(collected), wxPh: collected.wx_vip_ph || '', wxToken: collected.wx_vip_serviceToken || '', collected };
 }
 
-export async function debugWx(ctx) {
+export async function debugWx(ctx, opts = {}) {
   const accounts = await getAccounts(ctx);
   const out = [];
   for (const account of accounts) {
@@ -110,7 +111,16 @@ export async function debugWx(ctx) {
         }
       }
     }
+    if (opts && opts.check) {
+      try {
+        const r = await doWxCheckin(ctx, account);
+        rec.check = { ok: true, growth: r.growth, message: r.message };
+      } catch (err) {
+        rec.check = { ok: false, error: String((err && err.message) || err) };
+      }
+    }
     out.push(rec);
   }
+  if (opts && opts.check) await putAccounts(ctx, accounts);
   return out;
 }

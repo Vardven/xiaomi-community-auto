@@ -761,16 +761,15 @@ export async function doBrowsePost(ctx, account, waitMs = null) {
 
 
 /**
- * 微信小程序签到（额外成长值）：App 签到触发人机校验时的补充通道，
- * 本身不需要校验 token。需要账号曾在小米社区微信小程序登录过，
- * 否则 SSO 拿不到 wx_vip_ph，会如实报错。
+ * 微信小程序签到（额外成长值）：用社区 Cookie 直接上报 WECHAT_CHECKIN_TASK
+ * （旧版 WxSign 口径），不需要账号在微信小程序里登录过。
+ * 社区 Cookie（miui_vip_ph）约 24 小时过期：两个接口域名都 401 时用 passToken 换一份再试一次。
  */
 export async function doWxCheckin(ctx, account) {
-  // 通道一（旧版 WxSign 口径）：用社区 Cookie 直接上报 WECHAT_CHECKIN_TASK，
-  // 不需要账号在微信小程序登录过。两个接口域名都试。
-  const aPh = account.cookies && (account.cookies.miui_vip_a_ph || account.cookies.miui_vip_ph);
   const errors = [];
-  if (aPh) {
+  let aPh = account.cookies && (account.cookies.miui_vip_a_ph || account.cookies.miui_vip_ph);
+  for (let attempt = 0; attempt < 2 && aPh; attempt += 1) {
+    let unauthorized = true;
     for (const base of [API_BASE, ALPHA_API_BASE]) {
       try {
         const params = new URLSearchParams({ miui_vip_a_ph: aPh, miui_vip_ph: aPh });
@@ -790,92 +789,30 @@ export async function doWxCheckin(ctx, account) {
         if (apiSuccess(data)) {
           return { growth: growthOf(data), message: apiMessage(data, '成功') };
         }
-        errors.push(`${new URL(base).hostname}:${apiMessage(data, `HTTP ${response.status}`)}`);
+        const message = apiMessage(data, `HTTP ${response.status}`);
+        // 今天已经加过成长值（每日任务里「小程序签到」显示今日已完成）时接口返回「加分失败」
+        if (message.includes('加分失败')) {
+          return { growth: 0, message: '今日已签到（成长值今天已经加过）' };
+        }
+        if (response.status !== 401 && !(data && Number(data.code) === 401)) unauthorized = false;
+        errors.push(`${new URL(base).hostname}:${message}`);
       } catch (err) {
+        unauthorized = false;
         errors.push(`${new URL(base).hostname}:${String((err && err.message) || err).slice(0, 40)}`);
       }
     }
-  }
-  // 通道二：微信小程序 SSO 换 wx_vip_ph 后走小程序签到接口
-  try {
-    return await doWxCheckinViaSso(ctx, account);
-  } catch (err) {
-    errors.push(`sso:${String((err && err.message) || err).slice(0, 60)}`);
+    if (!unauthorized || attempt > 0 || !account.passToken) break;
+    // Cookie 过期：用 passToken 换一份新的，再试一次
+    try {
+      adoptCookies(account, await exchangeCommunityCookies(ctx, account.userId, account.passToken, account));
+      aPh = account.cookies && (account.cookies.miui_vip_a_ph || account.cookies.miui_vip_ph);
+      errors.length = 0;
+    } catch (err) {
+      errors.push(`refresh:${String((err && err.message) || err).slice(0, 60)}`);
+      break;
+    }
   }
   throw new AppError('UPSTREAM', `小程序签到失败：${errors.join(' | ')}`, 502);
-}
-
-async function doWxCheckinViaSso(ctx, account) {
-
-  let wxPh = account.cookies && account.cookies.wx_vip_ph;
-  if (!wxPh) {
-    const headers = {
-      'user-agent': 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XWEB/1300259 MMWEBSDK/20241103 MicroMessenger/8.0.55.2780 MiniProgramEnv/android',
-      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'accept-language': 'zh-CN,zh;q=0.9',
-      referer: 'https://servicewechat.com/wx240a4a764023c444/80/page-frame.html',
-    };
-    let url = 'https://account.xiaomi.com/pass/serviceLogin?sid=wx_vip&_locale=zh_CN';
-    const collected = {};
-    for (let hop = 0; hop < 8; hop += 1) {
-      const response = await fetchWithTimeout(ctx, url, {
-        headers: {
-          ...headers,
-          cookie: cookieHeader({ userId: account.userId, passToken: account.passToken, ...collected }),
-        },
-        redirect: 'manual',
-      });
-      Object.assign(collected, parseSetCookies(response.headers));
-      const location = response.headers.get('location');
-      try { await response.text(); } catch { /* ignore */ }
-      if (!location) break;
-      url = new URL(location, url).toString();
-      if (collected.wx_vip_ph && collected.wx_vip_serviceToken) break;
-    }
-    if (!collected.wx_vip_ph) {
-      throw new AppError('UPSTREAM', '小程序签到未登录：请先在微信打开一次小米社区小程序登录该账号', 502);
-    }
-    account.cookies = { ...(account.cookies || {}), ...collected };
-    if (collected.passToken) account.passToken = collected.passToken;
-    wxPh = collected.wx_vip_ph;
-  }
-  const wxHeaders = {
-    'user-agent': 'Mozilla/5.0 (Linux; Android 17; 24129PN74C Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/152.0.7977.54 Mobile Safari/537.36 XWEB/1300259 MMWEBSDK/20241103 MicroMessenger/8.0.55.2780 MiniProgramEnv/android',
-    accept: 'application/json, text/plain, */*',
-    origin: 'https://servicewechat.com',
-    referer: 'https://servicewechat.com/wx240a4a764023c444/80/page-frame.html',
-    cookie: cookieHeader(Object.fromEntries(
-      Object.entries(account.cookies || {}).filter(([k]) => k.startsWith('miui_vip') || k.startsWith('wx_vip') || k === 'cUserId'),
-    )),
-  };
-  const qs = new URLSearchParams({ wx_vip_ph: wxPh });
-  // 先看小程序签到页状态，已签就不再重复上报
-  try {
-    const page = await fetchWithTimeout(ctx, `${API_BASE}/mtop/planet/wechat/checkin/mypagedata?${qs}`, { headers: wxHeaders });
-    const pageData = parseXiaomiJson(await page.text());
-    const items = (pageData && pageData.entity && pageData.entity.data) || [];
-    const signItem = items.find((item) => item && item.title === '每日签到');
-    const buttons = (signItem && signItem.buttons) || [];
-    if (buttons.some((btn) => String(btn.showType) === '0' || btn.button === '已签到')) {
-      return { growth: 0, message: '小程序今日已签到' };
-    }
-  } catch {
-    // 状态页读不到就直接尝试签到，由签到接口结果说话
-  }
-  const response = await fetchWithTimeout(
-    ctx,
-    `${API_BASE}/mtop/planet/wechat/member/addCommunityGrowUpPointByActionV2?${qs}`,
-    {
-      method: 'POST',
-      headers: { ...wxHeaders, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-      body: new URLSearchParams({ action: 'WECHAT_CHECKIN_TASK' }).toString(),
-    },
-  );
-  const data = parseXiaomiJson(await response.text());
-  if (!apiSuccess(data)) {
-    throw new AppError('UPSTREAM', apiMessage(data, `HTTP ${response.status}`), 502);
-  }
-  return { growth: growthOf(data), message: apiMessage(data, '成功') };
 }
 
 /** 拔萝卜：POST /api/carrot/pull，奖励是金币不是成长值。 */
