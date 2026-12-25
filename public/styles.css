@@ -504,6 +504,18 @@ footer { margin-top: 28px; text-align: center; }
 .sv-form input, .sv-form select { flex: 1 1 180px; min-width: 140px; padding: 8px 10px; border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 8px; font: inherit; }
 .sv-job { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line, rgba(0,0,0,.08)); font-size: 13px; }
 .sv-job:last-child { border-bottom: 0; }
+.sv-probe-result { margin: 10px 0 4px; padding: 10px 14px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.sv-probe-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sv-probe-head b { font-size: 13px; font-weight: 600; }
+.sv-probe-close { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; border-radius: 6px; }
+.sv-probe-close:hover { color: var(--text); background: var(--card); }
+.sv-probe-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sv-probe-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.sv-probe-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.sv-probe-list li.is-bad .sv-probe-dot { background: var(--bad); }
+.sv-probe-name { font-weight: 500; overflow-wrap: anywhere; }
+.sv-probe-ms { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 10px; }
+.sv-probe-list li.is-bad .sv-probe-ms { color: var(--bad); white-space: normal; text-align: right; }
 
 /* 求解端运维：三块瓷砖 */
 .ops-sub { margin: 4px 0 0; max-width: 640px; }
