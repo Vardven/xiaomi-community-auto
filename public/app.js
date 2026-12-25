@@ -276,11 +276,18 @@ function openWindowPop(btn) {
   pop.style.top = `${top}px`;
 }
 
+function taskMark(result) {
+  if (result === 'failed') return '✗';
+  if (result === 'deferred') return '⏳';
+  return '✓';
+}
+
 function resultBadge(account) {
   if (account.credError) return '<span class="badge badge-bad">凭据不可用</span>';
   if (!account.enabled) return '<span class="badge">已停用</span>';
   if (account.todayDone) return '<span class="badge badge-ok">今日已完成</span>';
   const last = account.lastRun;
+  if (last && last.deferred) return '<span class="badge badge-warn">待续·额度用完</span>';
   if (last && last.result === 'partial') return '<span class="badge badge-warn">今日部分完成</span>';
   if (last && last.result === 'failed') return '<span class="badge badge-bad">上次失败</span>';
   return '<span class="badge">今日待执行</span>';
@@ -337,7 +344,7 @@ function renderAccounts() {
     const lastShort = shortMessage(lastFull, 64);
     const lastHtml = last
       ? `<div class="last-run">上次执行 ${esc(beijingText(last.at))} · ${esc(lastShort)}${lastShort !== lastFull ? ' <span class="last-more">完整日志见「执行记录」</span>' : ''}
-          ${(last.tasks || []).map((task) => `<span class="task-line">${task.result === 'failed' ? '✗' : '✓'} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
+          ${(last.tasks || []).map((task) => `<span class="task-line">${taskMark(task.result)} ${esc(task.label)}：${esc(shortMessage(task.message || '', 48))}</span>`).join('')}
         </div>`
       : '<div class="last-run">还没有执行过，可点「立即执行」试一次。</div>';
     return `
@@ -566,7 +573,7 @@ function renderLogs() {
   list.innerHTML = shown.map((log) => {
     const s = log.summary || {};
     const detail = (log.entries || []).map((entry) => {
-      const tasks = (entry.tasks || []).map((t) => `  ${t.result === 'failed' ? '✗' : '✓'} ${t.label}：${t.message}`).join('\n');
+      const tasks = (entry.tasks || []).map((t) => `  ${taskMark(t.result)} ${t.label}：${t.message}`).join('\n');
       return `${entry.name}：${entry.message}${tasks ? `\n${tasks}` : ''}`;
     }).join('\n');
     const idLine = log.id ? `\n\n记录编号：${log.id}` : '';

@@ -22,6 +22,7 @@ const KEYS = {
 
 export const MAX_ACCOUNTS = 20;
 export const MAX_LOGS = 30;
+export const DEFAULT_SUBREQUEST_BUDGET = 45;
 
 export function createContext(env, fetchImpl = fetch, panelSettings = null) {
   if (!env || !env.MI_KV) {
@@ -35,13 +36,35 @@ export function createContext(env, fetchImpl = fetch, panelSettings = null) {
   const logLimitRaw = Number(effectiveEnv.MAX_LOGS);
   const logLimit = Number.isFinite(logLimitRaw) && logLimitRaw >= 5 && logLimitRaw <= 100
     ? Math.round(logLimitRaw) : MAX_LOGS;
+  // Cloudflare 免费版单次 Worker 调用最多 50 个 subrequest（fetch + KV 都算）。
+  // 留 6 个给收尾写回（putAccounts / appendLog / getAccounts），其余给抓取用；
+  // 用完时抛 SUBREQUEST_LIMIT，由 run.js 把没跑的任务标成 deferred 留给下次 Cron。
+  const budgetRaw = Number(effectiveEnv.SUBREQUEST_BUDGET);
+  const subrequestLimit = Number.isFinite(budgetRaw) && budgetRaw >= 12 ? Math.round(budgetRaw) : DEFAULT_SUBREQUEST_BUDGET;
+  const subrequestReserve = Math.min(8, Math.max(2, Math.round(subrequestLimit / 6)));
+  const budget = { used: 0, limit: subrequestLimit, fetchLimit: subrequestLimit - subrequestReserve };
+  const spend = (kind) => {
+    budget.used += 1;
+    if (kind === 'fetch' && budget.used > budget.fetchLimit) {
+      throw new AppError('SUBREQUEST_LIMIT', `本次调用的请求额度已用完（已用 ${budget.used - 1}/${budget.fetchLimit} 个，Cloudflare 单次调用上限 50），剩余任务留到下次`, 503);
+    }
+  };
+  const rawKv = env.MI_KV;
+  const kv = {
+    get: (...args) => { spend('kv'); return rawKv.get(...args); },
+    put: (...args) => { spend('kv'); return rawKv.put(...args); },
+    delete: (...args) => { spend('kv'); return rawKv.delete(...args); },
+    list: (...args) => { spend('kv'); return rawKv.list(...args); },
+  };
   return {
     env: effectiveEnv,
     baseEnv: env,
     panelSettings: panelSettings || {},
-    kv: env.MI_KV,
+    kv,
     // 必须包一层再调用：Workers 的全局 fetch 以 ctx.fetch() 方法形式调用会 Illegal invocation
-    fetch: (...args) => fetchImpl(...args),
+    fetch: (...args) => { spend('fetch'); return fetchImpl(...args); },
+    budget,
+    subrequestLeft: () => Math.max(0, budget.fetchLimit - budget.used),
     now: () => Date.now(),
     dataKey: typeof effectiveEnv.DATA_KEY === 'string' && effectiveEnv.DATA_KEY ? effectiveEnv.DATA_KEY : null,
     setupToken: typeof effectiveEnv.SETUP_TOKEN === 'string' && effectiveEnv.SETUP_TOKEN ? effectiveEnv.SETUP_TOKEN : null,
