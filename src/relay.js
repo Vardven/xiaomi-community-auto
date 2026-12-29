@@ -1,7 +1,7 @@
 // 临时调试通道：WebSocket <-> 固定目标 TCP 的桥。
 // 仅用于让 PC 上的 ssh（ProxyCommand）在直连线路不稳时，经 Cloudflare 边缘连回服务器 22/8443。
-// 用法：wss://<worker>/relay?token=<RELAY_TOKEN_SECRET>&port=22
-// 口令从 Worker Secret 读取（RELAY_TOKEN_SECRET；旧变量名 RELAY_TOKEN 兼容保留，迁移后可删）
+// 用法：wss://<worker>/relay?token=<RELAY_TOKEN>&port=22
+// 口令从 Worker Secret 读取（RELAY_TOKEN；旧名字 RELAY_TOKEN_SECRET 兼容保留）
 import { connect } from 'cloudflare:sockets';
 
 const RELAY_HOST = '198.44.13.92';
