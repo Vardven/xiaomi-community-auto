@@ -38,6 +38,11 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
+      if (url.pathname === '/relay') {
+        // 延迟加载：relay.js 依赖 Workers 专有的 cloudflare:sockets，Node 测试环境不加载它
+        const { handleRelay } = await import('./relay.js');
+        return await handleRelay(request, env, url);
+      }
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
         const ctx = await contextFor(env);
         return await handleApi(ctx, request, url);

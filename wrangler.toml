@@ -38,6 +38,8 @@ PBKDF2_ITERATIONS = "30000"
 # 识别完成后等待 2~3 秒再提交验证，避免太快被风控。
 CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
+# 临时调试通道 /relay 的访问口令（留空则 /relay 关闭）
+RELAY_TOKEN = "rl-7K2mQ9xV4pL1sT8w"
 
 # 可选 Secrets（Dashboard -> Worker -> Settings -> Variables and Secrets，或 wrangler secret put）：
 #   SETUP_TOKEN      首次初始化面板的部署令牌，防止他人抢先设置管理员密码（强烈建议）
@@ -57,6 +59,8 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 PBKDF2_ITERATIONS = "30000"
 CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
+# 临时调试通道 /relay 的访问口令（留空则 /relay 关闭）
+RELAY_TOKEN = "rl-7K2mQ9xV4pL1sT8w"
 
 # 预览使用独立的 KV（不是生产 KV，避免测试改动生产数据）。
 # Fork 后若要使用分支预览，请换成你自己 Cloudflare 账号下的 KV id。
