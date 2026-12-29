@@ -40,9 +40,9 @@ CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
 
 # 可选 Secrets（Dashboard -> Worker -> Settings -> Variables and Secrets，或 wrangler secret put）：
-#   RELAY_TOKEN_SECRET  临时调试通道 /relay 的访问口令（未设置则 /relay 关闭）。不要写进本文件：
-#                       npx wrangler secret put RELAY_TOKEN_SECRET
-#                       （旧变量名 RELAY_TOKEN 仍兼容读取，迁移完成后请在面板删除该 Text 变量）
+#   RELAY_TOKEN        临时调试通道 /relay 的访问口令（未设置则 /relay 关闭）。不要写进本文件：
+#                       npx wrangler secret put RELAY_TOKEN
+#                       （旧名字 RELAY_TOKEN_SECRET 也兼容读取）
 #   SETUP_TOKEN      首次初始化面板的部署令牌，防止他人抢先设置管理员密码（强烈建议）
 #   DATA_KEY         凭据加密密钥：设置后小米 passToken / 社区 Cookie 以 AES-256-GCM 存 KV（强烈建议）
 #   CAPTCHA_API_KEY  2Captcha API key（或 selfhosted 访问令牌）：每日签到触发验证时自动打码（强烈建议）
@@ -61,8 +61,8 @@ PBKDF2_ITERATIONS = "30000"
 CAPTCHA_DELAY_MIN_MS = "2000"
 CAPTCHA_DELAY_MAX_MS = "3000"
 # /relay 口令是 Secret，不写进仓库：
-#   npx wrangler preview secret put RELAY_TOKEN_SECRET --name test   （给已有的 test 预览）
-#   npx wrangler preview base-config secret put RELAY_TOKEN_SECRET   （给以后新建的预览）
+#   npx wrangler preview secret put RELAY_TOKEN --name test   （给已有的 test 预览）
+#   npx wrangler preview base-config secret put RELAY_TOKEN   （给以后新建的预览）
 
 # 预览使用独立的 KV（不是生产 KV，避免测试改动生产数据）。
 # Fork 后若要使用分支预览，请换成你自己 Cloudflare 账号下的 KV id。
