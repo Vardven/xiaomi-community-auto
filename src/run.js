@@ -157,24 +157,30 @@ export async function runAccount(ctx, account, options = {}) {
     const today = beijingParts(ctx.now()).date;
     const prevTasks = (account.lastRun && account.lastRun.date === today && account.lastRun.tasks) || [];
     let doneCount = 0;
+    const taskByKey = new Map();
+    const pending = [];
     for (const def of enabledDefs) {
       // 小程序签到不在每日任务列表里，重复上报会被上游拒绝；今天已成功过就直接算完成
       if (def.key === 'wxCheckin' && (account.wxDoneDate === today || prevTasks.some((t) => t.key === 'wxCheckin' && ['done', 'already_done'].includes(t.result)))) {
-        entry.tasks.push({ key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
+        taskByKey.set(def.key, { key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
         doneCount += 1;
         continue;
       }
       const state = daily.find((task) => def.match(task.name));
       if (state && state.done) {
-        entry.tasks.push({ key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
+        taskByKey.set(def.key, { key: def.key, label: def.label, result: 'already_done', message: '今日已完成' });
         doneCount += 1;
         continue;
       }
+      pending.push(def);
+    }
+
+    const runDef = async (def) => {
       try {
         const outcome = await def.run(ctx, account, options);
         const growth = Number(outcome.growth) || 0;
         entry.growth += growth;
-        entry.tasks.push({
+        taskByKey.set(def.key, {
           key: def.key,
           label: def.label,
           result: 'done',
@@ -185,16 +191,12 @@ export async function runAccount(ctx, account, options = {}) {
         doneCount += 1;
       } catch (err) {
         if (isBudgetError(err)) {
-          // 额度用完：当前任务和后面没跑的任务都标成 deferred，不再继续烧请求
+          // 额度用完：当前任务标 deferred，后面的任务不再继续烧请求
           entry.deferred = true;
-          entry.tasks.push({ key: def.key, label: def.label, result: 'deferred', message: DEFERRED_MESSAGE });
-          const rest = enabledDefs.slice(enabledDefs.indexOf(def) + 1);
-          for (const pending of rest) {
-            entry.tasks.push({ key: pending.key, label: pending.label, result: 'deferred', message: DEFERRED_MESSAGE });
-          }
-          break;
+          taskByKey.set(def.key, { key: def.key, label: def.label, result: 'deferred', message: DEFERRED_MESSAGE });
+          return;
         }
-        entry.tasks.push({
+        taskByKey.set(def.key, {
           key: def.key,
           label: def.label,
           result: 'failed',
@@ -203,7 +205,24 @@ export async function runAccount(ctx, account, options = {}) {
           ...(err && err.captchaStage ? { captchaStage: err.captchaStage } : {}),
         });
       }
+    };
+
+    // 每日签到要等求解服务（一轮 30~60 秒），先把它发出去，和浏览帖子/小程序/拔萝卜并发跑：
+    // 串行时浏览帖子那 12~15 秒是纯等待，并发后这段时间被求解吃掉，单账号能快 10 秒以上。
+    const slow = pending.find((def) => def.key === 'checkin');
+    const slowPromise = slow ? runDef(slow) : Promise.resolve();
+    for (const def of pending) {
+      if (def === slow) continue;
+      if (entry.deferred) {
+        taskByKey.set(def.key, { key: def.key, label: def.label, result: 'deferred', message: DEFERRED_MESSAGE });
+        continue;
+      }
+      await runDef(def);
     }
+    await slowPromise;
+
+    // 明细固定按任务表顺序输出，不受并发完成先后影响
+    entry.tasks = enabledDefs.map((def) => taskByKey.get(def.key)).filter(Boolean);
 
     // 额度已经见底时不再回读成长值（省一个请求，也避免把 deferred 覆盖成 failed）
     if (!entry.deferred && (typeof ctx.subrequestLeft !== 'function' || ctx.subrequestLeft() >= 2)) {
@@ -282,9 +301,9 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
     account.updatedAt = isoNow(ctx.now());
     // 额度用完：后面的账号这次不跑了，下次 tick 再接着来
     if (entry.deferred) break;
-    // 多账号之间留一点间隔，避免同一秒扎堆打上游
+    // 多账号之间留一点间隔，避免同一秒扎堆打上游（签到求解本来就要排队，间隔不用太长）
     if (i < targets.length - 1 && options.accountGapMs !== 0) {
-      await sleep(options.accountGapMs ?? (2000 + Math.floor(Math.random() * 3000)));
+      await sleep(options.accountGapMs ?? (600 + Math.floor(Math.random() * 800)));
     }
   }
   if (targets.length) await putAccounts(ctx, accounts);
