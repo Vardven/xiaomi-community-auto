@@ -11,6 +11,9 @@ function beijingText(iso) {
 }
 let accounts = [];
 let qrPolling = false;
+// 验证服务方式：selfhosted（自建求解服务，签到 token 由服务端中继换取）时，
+// 前端不做「本地验证」这一步，点「立即执行」直接进入执行中。
+let selfHosted = false;
 // 续期失败后重新扫码的目标账号：扫码同一个账号时按 userId 覆盖凭据，不会重复添加
 let qrRenewTarget = null;
 
@@ -430,17 +433,22 @@ function renderAccounts() {
     card.querySelector('.run-btn').addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       btn.disabled = true;
-      btn.textContent = '本地验证中…';
+      btn.textContent = '执行中…';
       try {
         const account = accounts.find((item) => item.id === id) || { id };
         let token = '';
-        try {
-          token = await browserCheckinToken(account);
-        } catch (err) {
-          console.warn('本地验证失败，回退 Worker：', err);
-          toast(`本地验证失败，回退 Worker：${err.message}`);
+        if (!selfHosted) {
+          // 只有「面板浏览器打码」模式才需要本地验证；自建求解服务由服务端中继换 token，前端直接跳过
+          btn.textContent = '本地验证中…';
+          try {
+            token = await browserCheckinToken(account);
+          } catch (err) {
+            console.warn('本地验证失败，回退 Worker：', err);
+            toast(`本地验证失败，回退 Worker：${err.message}`);
+          }
+          btn.textContent = '执行中…';
         }
-        btn.textContent = '执行中…（浏览任务约 10 秒）';
+        toast('已开始执行，每日签到需等求解服务，约 30~60 秒');
         const data = await api(`/api/accounts/${id}/run`, {
           method: 'POST',
           body: token ? { checkinToken: token } : {},
@@ -757,6 +765,7 @@ async function loadSettings() {
   try {
     const data = await api('/api/settings');
     const v = data.values;
+    selfHosted = v.provider === 'selfhosted';
     $('setProvider').value = v.provider;
     $('setApiBase').value = v.apiBase || '';
     $('setDelayMin').value = Math.round(v.delayMinMs / 1000);
@@ -864,7 +873,7 @@ async function init() {
     $('logoutBtn').hidden = false;
     await loadAccounts();
     loadLogs();
-    loadSettings();
+    await loadSettings();
     initNav();
     return;
   }
@@ -915,11 +924,16 @@ $('runAllBtn').addEventListener('click', async (event) => {
   const btn = event.currentTarget;
   if (!accounts.length) { toast('还没有账号，先扫码添加'); return; }
   btn.disabled = true;
-  btn.textContent = '本地验证中…';
+  btn.textContent = '执行中…';
   try {
     const targets = accounts.filter((account) => account.enabled !== false);
-    const checkinTokens = await collectBrowserCheckinTokens(targets, (text) => { btn.textContent = text; });
-    btn.textContent = '执行中…';
+    let checkinTokens = {};
+    if (!selfHosted) {
+      // 自建求解服务模式跳过「本地验证」，直接交给 Worker 走中继
+      checkinTokens = await collectBrowserCheckinTokens(targets, (text) => { btn.textContent = text; });
+      btn.textContent = '执行中…';
+    }
+    toast(`已开始执行 ${targets.length} 个账号，每日签到需等求解服务，约 30~60 秒/账号`);
     const data = await api('/api/run-all', { method: 'POST', body: { checkinTokens } });
     accounts = data.accounts;
     renderAccounts();

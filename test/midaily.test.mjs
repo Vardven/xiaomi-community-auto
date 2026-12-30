@@ -181,6 +181,33 @@ test('单账号执行：每日签到+浏览+拔萝卜全部完成并写回', asy
   assert.ok(!state.calls.some((u) => u.includes('addCommunityGrowUpPoint')));
 });
 
+test('并发：每日签到等求解时，浏览帖子/拔萝卜已经跑完（不再串行干等 12~15 秒）', async () => {
+  const kv = memKv();
+  const state = { calls: [], checkinDone: false, browseDone: false, carrotDone: false };
+  const base = mockXiaomiFetch(state);
+  let releaseCheckin;
+  const gate = new Promise((resolve) => { releaseCheckin = resolve; });
+  const ctx = createContext({ MI_KV: kv }, async (url, init = {}) => {
+    if (String(url).includes('checkinV2')) await gate; // 模拟求解服务要等 30~60 秒
+    return base(url, init);
+  });
+  await putAccounts(ctx, [{
+    id: 'acc_conc', name: '并发', userId: '12345', passToken: 'pt',
+    cookies: { miui_vip_ph: 'ph', cUserId: 'c123' },
+    enabled: true, hour: 8, minute: 0, tasks: { checkin: true, browsePost: true },
+  }]);
+  const account = (await getAccounts(ctx))[0];
+  const pending = runAccount(ctx, account, { browseWaitMs: 0 });
+  // 签到还卡在求解上时，浏览帖子与拔萝卜应该已经跑完
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(state.browseDone, true, '签到等待期间浏览帖子应已上报');
+  assert.equal(state.carrotDone, true, '签到等待期间拔萝卜应已上报');
+  releaseCheckin();
+  const entry = await pending;
+  assert.equal(entry.result, 'success');
+  assert.deepEqual(entry.tasks.map((t) => t.key), ['checkin', 'browsePost', 'carrot'], '明细仍按任务表顺序输出');
+});
+
 test('面板 API：初始化 -> 登录 -> 扫码添加账号（模拟小米）', async () => {
   const kv = memKv();
   const upstream = async (url, init = {}) => {
