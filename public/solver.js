@@ -161,8 +161,9 @@
       btn.textContent = '探活中…';
       try {
         const data = await api('/api/solver/egress/probe', { method: 'POST', body: {} });
-        showProbeResult(data.results || []);
-        showBanner('');
+        const results = data.results || [];
+        showProbeResult(results);
+        showBanner(results.length ? '' : '出口池里没有可探活的出口');
         await load();
       } catch (err) { showBanner(`探活失败：${err.message}`); } finally { btn.disabled = false; btn.textContent = oldText; }
     });
@@ -176,9 +177,9 @@
         probeBtn.textContent = '探活中…';
         try {
           const data = await api('/api/solver/egress/probe', { method: 'POST', body: { name: probeBtn.dataset.name } });
-          const r = (data.results || [])[0] || {};
-          showProbeResult(r.name ? [r] : []);
-          showBanner('');
+          const results = data.results || [];
+          showProbeResult(results);
+          showBanner(results.length ? '' : `没有探到出口「${probeBtn.dataset.name}」：它可能已被移除，刷新后再试`);
           await load();
         } catch (err) { showBanner(`探活失败：${err.message}`); } finally { probeBtn.disabled = false; probeBtn.textContent = oldText; }
       }
