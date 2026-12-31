@@ -51,14 +51,14 @@ test('调度：到点窗口、今日完成、重试上限与间隔', () => {
   const base = { id: 'a', enabled: true, hour: 8, minute: 0 };
   const at = (h, m) => Date.UTC(2026, 11, 16, h - 8, m); // 北京时间 h:m
   assert.equal(accountsDueAt([base], at(7, 59)).length, 0);
-  // 时段内随机分钟：8 点时段内到随机点后 due，9:59 前仍在重试窗口，10:00 后不再 due
+  // 时段内随机分钟：8 点时段内到随机点后 due，12:00 前仍在重试窗口，12:00 后不再 due
   const dueInWindow = [0, 15, 30, 45, 59].some((m) => accountsDueAt([base], at(8, m)).length === 1);
   assert.equal(dueInWindow, true);
   assert.equal(accountsDueAt([base], at(8, 59)).length, 1);
-  assert.equal(accountsDueAt([base], at(10, 0)).length, 0);
+  assert.equal(accountsDueAt([base], at(12, 0)).length, 0);
   const done = { ...base, lastRun: { date: '2026-12-16', result: 'success' } };
   assert.equal(accountsDueAt([done], at(8, 10)).length, 0);
-  const maxed = { ...base, cronAttempts: { date: '2026-12-16', count: 4, lastAtMs: 0 } };
+  const maxed = { ...base, cronAttempts: { date: '2026-12-16', count: 6, lastAtMs: 0 } };
   assert.equal(accountsDueAt([maxed], at(8, 10)).length, 0);
   const recent = { ...base, cronAttempts: { date: '2026-12-16', count: 1, lastAtMs: at(8, 5) } };
   assert.equal(accountsDueAt([recent], at(8, 10)).length, 0);
@@ -543,7 +543,7 @@ test('小米签到中继：selfhosted 走 /v1 作业协议拿 token', async () =
       assert.equal(body.type, 'xiaomi.checkin-token');
       assert.equal(body.params.k, '3dc42a135a8d45118034d1ab68213073');
       assert.equal(body.params.locale, 'zh_CN');
-      assert.equal(body.params.timeoutMs, 100000);
+      assert.equal(body.params.timeoutMs, 120000);
     },
   });
   const ctx = createContext({

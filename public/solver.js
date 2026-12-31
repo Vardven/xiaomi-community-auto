@@ -214,9 +214,9 @@
       const btn = event.target;
       const out = $('svTryResult');
       btn.disabled = true;
-      out.textContent = '求解中（最长 90 秒）…';
+      out.textContent = '求解中（最长 2 分钟）…';
       try {
-        const data = await api('/api/solver/jobs', { method: 'POST', body: { timeoutMs: 60000 } });
+        const data = await api('/api/solver/jobs', { method: 'POST', body: { timeoutMs: 130000 } });
         const token = (data.result && data.result.token) || '';
         out.textContent = token ? `成功：拿到 token（${String(token).slice(0, 8)}…），出口 ${data.result.egress || '?'}，耗时 ${data.result.elapsedMs}ms` : '作业结束但没有 token';
       } catch (err) {

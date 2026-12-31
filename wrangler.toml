@@ -19,8 +19,8 @@ not_found_handling = "none"
 binding = "MI_KV"
 
 # 每 5 分钟轮询一次（UTC）。执行时刻是**每个账号各自的属性**（北京时间 HH:MM，
-# 面板卡片上设置）：scheduled() 只挑「到点后 60 分钟窗口内、今日未完成」的账号，
-# 其余触发只读 1 次 accounts 就返回。失败自动重试（每天最多 4 次、间隔 ≥10 分钟）。
+# 面板卡片上设置）：scheduled() 只挑「到点后 180 分钟窗口内、今日未完成」的账号，
+# 其余触发只读 1 次 accounts 就返回。失败自动重试（每天最多 6 次、间隔 ≥15 分钟）。
 [triggers]
 crons = ["*/5 * * * *"]
 
@@ -49,7 +49,7 @@ CAPTCHA_DELAY_MAX_MS = "3000"
 # 可选变量（一般不用改）：
 #   CAPTCHA_API_BASE / CAPTCHA_TIMEOUT_MS / CAPTCHA_POLL_INTERVAL_MS / CAPTCHA_REQUEST_TIMEOUT_MS
 #   CAPTCHA_API_BASE 仅 selfhosted 需要，且 Workers 部署必须用域名（不能是裸 IP），在面板配置即可。
-#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 80000ms）
+#   CHECKIN_SOLVER_TIMEOUT_MS  selfhosted 签到中继总超时（默认 130000ms）
 #   CHECKIN_VERIFY_COOKIE  设为 "1" 才向 verify 接口发送账号 Cookie（默认不发送，仅 2captcha 直连路径生效）
 
 # Worker Previews（非 main 分支推送时 Workers Builds 自动执行 `npx wrangler preview`）：

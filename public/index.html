@@ -272,7 +272,7 @@
                 <div class="settings-row">
                   <label>识别后等待（秒）<input id="setDelayMin" type="number" min="0" max="60" step="1" required></label>
                   <label>最长等待（秒）<input id="setDelayMax" type="number" min="0" max="60" step="1" required></label>
-                  <label>验证超时（秒）<input id="setTimeout" type="number" min="15" max="180" step="1" required></label>
+                  <label>验证超时（秒）<input id="setTimeout" type="number" min="15" max="240" step="1" required></label>
                 </div>
                 <p class="muted small source-note" id="captchaSource"></p>
                 <button class="btn btn-primary settings-save" type="submit">保存验证设置</button>
@@ -332,7 +332,7 @@
 
         <div class="card settings-note">
           <p class="muted small">
-            定时规则：Cron 每 5 分钟检查一次；账号到设定时间后 60 分钟内执行，失败自动重试（每天最多 4 次自动尝试，间隔至少 10 分钟），全部完成当天不再重复跑。
+            定时规则：Cron 每 5 分钟检查一次；账号到设定时间后 180 分钟内执行，失败自动重试（每天最多 6 次自动尝试，间隔至少 15 分钟），全部完成当天不再重复跑。
             浏览帖子任务会真实等待 10 秒以上再上报。每日签到触发人机校验时会自动调用上面设置的验证服务；未配置服务密钥时本轮会如实报错并等待重试。
             手动执行时，签到验证会优先在面板所在浏览器本地网络完成，自建服务下由服务端中继直接返回 token，失败自动回退 Worker；定时任务走 Worker 出口。
           </p>

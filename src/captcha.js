@@ -21,7 +21,7 @@ export function isSelfHostedProvider(provider) {
 
 const DEFAULTS = {
   apiBase: 'https://api.2captcha.com',
-  timeoutMs: 90000,
+  timeoutMs: 130000,
   pollIntervalMs: 3000,
   delayMinMs: 2000,
   delayMaxMs: 3000,
@@ -349,7 +349,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs, idemp
   if (!config.apiKey) {
     throw new Error('未配置 CAPTCHA_API_KEY（自建求解服务的访问令牌）');
   }
-  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 110000));
+  const totalMs = Math.max(15000, Number(timeoutMs) || envNumber(ctx.env, 'CHECKIN_SOLVER_TIMEOUT_MS', 130000));
   try {
     return await solveXiaomiCheckinTokenViaSolver(ctx, { k, locale, timeoutMs: totalMs, idempotencyKey });
   } catch (err) {
@@ -363,7 +363,7 @@ export async function solveXiaomiCheckinToken(ctx, { k, locale, timeoutMs, idemp
 /** 旧版求解服务的同步接口，仅在 /v1/jobs 返回 404 时使用。 */
 async function legacyXiaomiCheckinToken(ctx, config, { k, locale, totalMs }) {
   // 给自建服务留 8 秒余量，保证它在客户端超时前返回失败明细。
-  const serverMs = Math.max(15000, Math.min(90000, totalMs - 8000));
+  const serverMs = Math.max(15000, Math.min(120000, totalMs - 8000));
   const { status, data } = await fetchJson(ctx, `${config.apiBase}/xiaomi/checkin-token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-auth-token': config.apiKey },

@@ -1,14 +1,17 @@
 // 定时调度判定。Cron 每 5 分钟轮询一次（wrangler.toml），每个账号有自己的
-// 北京时间 HH:MM：到点后 60 分钟窗口内、今日未全部完成、且今日自动尝试
-// 不超过 4 次（间隔至少 10 分钟）的账号才会被挑出来跑。
+// 北京时间 HH:MM：到点后 180 分钟窗口内、今日未全部完成、且今日自动尝试
+// 不超过 6 次（间隔至少 15 分钟）的账号才会被挑出来跑。
 // 这样 Cloudflare cron 分钟级漂移/单次漏触发不会整天漏签，
 // 失败（如人机校验）也不会被每 5 分钟连环重试打爆风控。
 
 import { beijingParts } from './util.js';
 
-export const RETRY_WINDOW_MINUTES = 60;
-export const MAX_CRON_ATTEMPTS_PER_DAY = 4;
-export const MIN_RETRY_GAP_MS = 10 * 60 * 1000;
+export const RETRY_WINDOW_MINUTES = 180;
+export const MAX_CRON_ATTEMPTS_PER_DAY = 6;
+export const MIN_RETRY_GAP_MS = 15 * 60 * 1000;
+// Cron 单次调用硬上限 15 分钟（Cloudflare 限制）：已跑满 12 分钟就不再开新账号，
+// 剩下的账号留给下一个 tick（cron 每 5 分钟一次），避免跑到一半被掐断、进度没写回。
+export const CRON_RUN_SOFT_LIMIT_MS = 12 * 60 * 1000;
 const DONE_RESULTS = new Set(['success', 'already_done', 'skipped']);
 
 export function accountSchedule(account, date = '') {

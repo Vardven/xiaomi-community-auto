@@ -12,7 +12,7 @@ export const DEFAULTS = {
   apiBase: '',
   delayMinMs: 2000,
   delayMaxMs: 3000,
-  timeoutMs: 90000,
+  timeoutMs: 130000,
   logLimit: 30,
 };
 
@@ -114,7 +114,7 @@ export function normalizeSettings(body) {
   }
   if (has('delayMinMs')) out.delayMinMs = numberInRange(body.delayMinMs, 0, 60000, '最短等待', { integer: true });
   if (has('delayMaxMs')) out.delayMaxMs = numberInRange(body.delayMaxMs, 0, 60000, '最长等待', { integer: true });
-  if (has('timeoutMs')) out.timeoutMs = numberInRange(body.timeoutMs, 15000, 180000, '验证超时', { integer: true });
+  if (has('timeoutMs')) out.timeoutMs = numberInRange(body.timeoutMs, 15000, 240000, '验证超时', { integer: true });
   if (has('logLimit')) out.logLimit = numberInRange(body.logLimit, 5, 100, '日志保留条数', { integer: true });
   if (out.delayMaxMs !== undefined && out.delayMinMs !== undefined && out.delayMaxMs < out.delayMinMs) {
     throw new AppError('BAD_REQUEST', '最长等待不能小于最短等待');

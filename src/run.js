@@ -5,6 +5,7 @@
 import { appendLog, getAccounts, putAccounts } from './store.js';
 import { adoptCookies, exchangeCommunityCookies, fetchDailyTasks, fetchProfile } from './xiaomi.js';
 import { enabledTasks } from './tasks.js';
+import { CRON_RUN_SOFT_LIMIT_MS } from './schedule.js';
 import { beijingParts, CREDENTIAL_RENEW_MS, isoNow, randomId, sleep } from './util.js';
 
 /** 本次 Worker 调用的 subrequest 额度用完：不是任务本身失败，剩下的留给下次。 */
@@ -277,8 +278,11 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
     return account.enabled !== false;
   });
   const entries = [];
+  const loopStartedAt = Date.now();
   for (let i = 0; i < targets.length; i += 1) {
     const account = targets[i];
+    // Cron 单次调用最多 15 分钟：快到点就不再开新账号，剩下的留给下一个 tick（每 5 分钟一次）。
+    if (trigger === 'cron' && i > 0 && Date.now() - loopStartedAt > CRON_RUN_SOFT_LIMIT_MS) break;
     if (trigger === 'cron') {
       const { date } = beijingParts(ctx.now());
       const prev = account.cronAttempts && account.cronAttempts.date === date
@@ -299,6 +303,8 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
       tasks: entry.tasks,
     };
     account.updatedAt = isoNow(ctx.now());
+    // 每个账号跑完就写回：cron 被 15 分钟上限掐断时，已跑完的账号（含 cronAttempts）不会白跑
+    await putAccounts(ctx, accounts);
     // 额度用完：后面的账号这次不跑了，下次 tick 再接着来
     if (entry.deferred) break;
     // 多账号之间留一点间隔，避免同一秒扎堆打上游（签到求解本来就要排队，间隔不用太长）
@@ -306,7 +312,6 @@ export async function runAccounts(ctx, { trigger = 'manual', accountIds = null, 
       await sleep(options.accountGapMs ?? (600 + Math.floor(Math.random() * 800)));
     }
   }
-  if (targets.length) await putAccounts(ctx, accounts);
   const summary = {
     total: entries.length,
     success: entries.filter((e) => e.result === 'success' || e.result === 'already_done').length,

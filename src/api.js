@@ -300,8 +300,8 @@ export async function handleApi(ctx, request, url) {
     try {
       const result = await solverRunJob(ctx, 'xiaomi.checkin-token', {
         k: body.k || undefined, locale: body.locale || 'zh_CN',
-        timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 60000,
-      }, { timeoutMs: 90000 });
+        timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 130000,
+      }, { timeoutMs: 150000 });
       return ok({ job: result.job, result: result.result });
     } catch (err) {
       throw new AppError('UPSTREAM', `试跑失败：${describeSolverError(err)}`, 502);
